@@ -84,6 +84,8 @@ import {
 } from '@/lib/waiting-hint';
 import { setMeterOrder } from '@/services/trip-meter.service';
 import { useStageAction } from '@/hooks/useStageAction';
+import { useOrderChat } from '@/hooks/useOrderChat';
+import { useOrderChatStore } from '@/stores/order-chat.store';
 import { useSettingsStore } from '@/stores/settings.store';
 import { driverLogger } from '@/services/logger.service';
 import { haptics } from '@/lib/haptics';
@@ -127,6 +129,7 @@ import {
 } from '@/components/ui';
 import { useConnectionStore } from '@/stores/connection.store';
 import { OrderProgress } from '@/components/order/OrderProgress';
+import { OrderChatModal } from '@/components/order/OrderChatModal';
 import { OrderMap } from '@/components/map/OrderMap';
 import { SHEET_CHROME, SHEET_COLLAPSED, sheetExpandedHeight } from '@/lib/sheet-metrics';
 import type { CurrentOrder, OrderStatus } from '@/types/order';
@@ -250,10 +253,19 @@ export default function CurrentOrderScreen() {
    * запоминается, пока этот заказ жив.
    */
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [chatOpen, setChatOpen] = useState(false);
   const order = useMemo(() => {
     if (!orders || orders.length === 0) return null;
     return orders.find((o) => o.id === selectedId) ?? orders[0];
   }, [orders, selectedId]);
+  const chatThreads = useOrderChatStore((s) => s.threads);
+  const orderChat = useOrderChat(order?.id ?? null, {
+    isOpen: chatOpen,
+    sinceFallback: order?.createdAt ?? order?.assignedAt ?? '1970-01-01T00:00:00.000Z',
+  });
+  useEffect(() => {
+    if (!order?.id) setChatOpen(false);
+  }, [order?.id]);
   /**
    * Какому заказу принадлежит счётчик пробега.
    *
@@ -445,6 +457,8 @@ export default function CurrentOrderScreen() {
     }
 
     // Выбор сбрасываем: заказа, который был открыт, в списке больше нет.
+    useOrderChatStore.getState().clearOrder(order.id);
+    setChatOpen(false);
     setSelectedId(null);
     await queryClient.invalidateQueries({ queryKey: activeOrdersQueryKey });
     await notify('Заказ передан в поиск', result.message);
@@ -879,11 +893,18 @@ export default function CurrentOrderScreen() {
           ? orders.map((item, index) => {
               const active = item.id === order.id;
               const title = index === 0 ? 'Текущий' : 'Встречный';
+              const itemUnread = chatThreads[item.id]?.unreadCount ?? 0;
+              const chipText =
+                !active && itemUnread > 0 ? `${title} · ${itemUnread}` : title;
               return (
                 <ScalePress
                   key={item.id}
                   onPress={() => setSelectedId(item.id)}
-                  accessibilityLabel={`${title}: заказ № ${item.orderNumber}`}
+                  accessibilityLabel={
+                    itemUnread > 0
+                      ? `${title}: заказ № ${item.orderNumber}, непрочитанных в чате: ${itemUnread}`
+                      : `${title}: заказ № ${item.orderNumber}`
+                  }
                 >
                   <Surface
                     level={2}
@@ -898,7 +919,7 @@ export default function CurrentOrderScreen() {
                       variant="labelStrong"
                       style={{ color: active ? colors.textInverse : colors.textSecondary }}
                     >
-                      {title}
+                      {chipText}
                     </AppText>
                   </Surface>
                 </ScalePress>
@@ -1084,10 +1105,60 @@ export default function CurrentOrderScreen() {
                   межгороде — сервер и присылает его лишь тогда. Само слово
                   этапа не лишнее: подпись принимает и значение «Остановка»,
                   о которой полоса этапов не знает вовсе. */}
-              <AppText variant="overline" tone="muted">
-                {target.label}
-                {order.cityLabel ? ` · ${order.cityLabel}` : ''}
-              </AppText>
+              <View style={styles.targetTopRow}>
+                <AppText
+                  variant="overline"
+                  tone="muted"
+                  style={styles.targetLabel}
+                  numberOfLines={1}
+                >
+                  {target.label}
+                  {order.cityLabel ? ` · ${order.cityLabel}` : ''}
+                </AppText>
+
+                <Pressable
+                  testID="active-order-chat-btn"
+                  onPress={() => {
+                    haptics.tap();
+                    setChatOpen(true);
+                  }}
+                  hitSlop={{ top: 9, bottom: 9, left: 8, right: 8 }}
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    orderChat.unreadCount > 0
+                      ? `Чат с пассажиром, непрочитанных: ${orderChat.unreadCount}`
+                      : 'Чат с пассажиром'
+                  }
+                  style={({ pressed }) => [
+                    styles.chatButton,
+                    { opacity: pressed ? 0.78 : 1 },
+                  ]}
+                >
+                  <Ionicons
+                    name="chatbubble-ellipses-outline"
+                    size={iconTokens.sm}
+                    color={colors.textPrimary}
+                  />
+                  <AppText variant="caption" weight="700">
+                    Чат
+                  </AppText>
+                  {orderChat.unreadCount > 0 ? (
+                    <View
+                      style={[
+                        styles.chatUnreadBadge,
+                        { backgroundColor: colors.danger },
+                      ]}
+                    >
+                      <AppText
+                        weight="700"
+                        style={[styles.chatUnreadText, { color: colors.textInverse }]}
+                      >
+                        {orderChat.unreadCount > 99 ? '99+' : orderChat.unreadCount}
+                      </AppText>
+                    </View>
+                  ) : null}
+                </Pressable>
+              </View>
 
               {/**
                 * Подъезд — ОБЫЧНЫМ ТЕКСТОМ ВНУТРИ адреса (1.5.33).
@@ -1559,6 +1630,24 @@ export default function CurrentOrderScreen() {
           )}
         </View>
       )}
+
+      <OrderChatModal
+        visible={chatOpen}
+        orderNumber={order.orderNumber}
+        clientName={order.clientName}
+        messages={orderChat.messages}
+        optimisticIds={orderChat.optimisticIds}
+        hasMore={orderChat.hasMore}
+        isLoading={orderChat.isLoading}
+        isLoadingOlder={orderChat.isLoadingOlder}
+        sending={orderChat.sending}
+        error={orderChat.error}
+        sendError={orderChat.sendError}
+        onClose={() => setChatOpen(false)}
+        onLoadOlder={orderChat.loadOlder}
+        onRetry={orderChat.retry}
+        onSend={orderChat.send}
+      />
     </View>
   );
 }
@@ -2008,6 +2097,33 @@ const createStyles = (t: Theme) =>
       gap: spacing.md,
     },
     targetBlock: { gap: spacing.xs },
+    targetTopRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+    },
+    targetLabel: { flex: 1 },
+    chatButton: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs,
+      height: 30,
+      paddingHorizontal: spacing.md,
+      borderRadius: radius.pill,
+      backgroundColor: t.colors.surfaceSunken,
+      borderWidth: 1,
+      borderColor: t.colors.border,
+    },
+    chatUnreadBadge: {
+      minWidth: 18,
+      height: 18,
+      borderRadius: 9,
+      paddingHorizontal: 5,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    chatUnreadText: { fontSize: 11, lineHeight: 14 },
     // Полоса этапов слева, кнопки прижаты к правому краю (1.5.63). Полоса
     // забирает всю оставшуюся ширину — подписям этапов нужна каждая точка.
     progressRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },

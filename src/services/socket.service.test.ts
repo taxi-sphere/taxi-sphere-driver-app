@@ -229,4 +229,36 @@ describe('служебные события', () => {
 
     expect(seen).toHaveBeenCalledWith(err);
   });
+
+  it('onOrderMessage принимает оба формата и переживает переподключение', () => {
+    const seen = vi.fn();
+    socketService.onOrderMessage(seen);
+
+    socketService.connect('token-1');
+    const flatPayload = {
+      id: 'm1',
+      orderId: 'o1',
+      senderRole: 'client' as const,
+      senderId: 'c1',
+      text: 'Подъезжаете?',
+      createdAt: '2026-12-16T10:00:00.000Z',
+    };
+    lastSocket().emitFromServer('order:message', flatPayload);
+    expect(seen).toHaveBeenCalledWith(flatPayload);
+
+    socketService.connect('token-2');
+    const wrappedPayload = {
+      orderId: 'o1',
+      message: {
+        id: 'm2',
+        orderId: 'o1',
+        senderRole: 'dispatcher' as const,
+        senderId: null,
+        text: 'Ожидает у шлагбаума',
+        createdAt: '2026-12-16T10:01:00.000Z',
+      },
+    };
+    lastSocket().emitFromServer('order:message', wrappedPayload);
+    expect(seen).toHaveBeenCalledWith(wrappedPayload);
+  });
 });

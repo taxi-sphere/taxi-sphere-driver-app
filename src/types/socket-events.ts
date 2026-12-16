@@ -9,6 +9,7 @@
  */
 
 import type { OrderStatus } from './order';
+import type { OrderChatMessageDto } from './order-chat';
 
 /** Событие order:new — новый заказ в радиусе */
 export interface OrderNewEvent {
@@ -70,3 +71,11 @@ export interface OrderCanceledEvent {
   orderId: string;
   reason?: string;
 }
+
+/**
+ * Событие order:message — новое сообщение во встроенном чате заказа (HQ-017B).
+ * Поддерживает оба формата бэкенда: плоский DTO и обёртку `{ orderId, message }`.
+ */
+export type OrderMessageSocketPayload =
+  | (OrderChatMessageDto & { messageId?: string; authorRole?: string })
+  | { orderId: string; message: OrderChatMessageDto };

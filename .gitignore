@@ -48,3 +48,7 @@ yarn-error.*
 # .claude/skills и .claude/hooks — но там закоммичены CLAUDE.md и правила,
 # здесь же ничего проектного в .claude нет.
 .claude/
+
+# archives
+*.rar
+*.zip

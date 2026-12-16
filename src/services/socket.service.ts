@@ -17,6 +17,7 @@ import type {
   OrderOfferEvent,
   OrderStatusEvent,
   OrderCanceledEvent,
+  OrderMessageSocketPayload,
 } from '@/types/socket-events';
 
 type EventCallback<T> = (data: T) => void;
@@ -236,6 +237,16 @@ class SocketService {
     }>,
   ): () => void {
     return this.subscribe('chat:message', callback);
+  }
+
+  /**
+   * Сообщение в чате по активному заказу (HQ-017B).
+   *
+   * Сервер шлёт `order:message` в namespace `/driver`, когда пассажир,
+   * диспетчер, система или сам водитель отправляет сообщение в чат заказа.
+   */
+  onOrderMessage(callback: EventCallback<OrderMessageSocketPayload>): () => void {
+    return this.subscribe('order:message', callback);
   }
 
   /**

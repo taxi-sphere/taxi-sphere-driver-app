@@ -31,6 +31,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getActiveOrders } from '@/api/orders.api';
 import type { CurrentOrder } from '@/types/order';
 import { useDriverStore } from '@/stores/driver.store';
+import { useOrderChatStore } from '@/stores/order-chat.store';
 import { socketService } from '@/services/socket.service';
 
 export const activeOrdersQueryKey = ['orders', 'active'] as const;
@@ -88,6 +89,15 @@ export function useActiveOrders() {
       setStatus('online');
     }
   }, [query.data, status, setStatus]);
+
+  // Синхронизируем активные заказы со стором чата, чтобы чистить закрытые/отменённые ленты.
+  useEffect(() => {
+    if (query.data !== undefined && !query.isFetching) {
+      useOrderChatStore
+        .getState()
+        .syncActiveOrders(query.data.map((o) => o.id));
+    }
+  }, [query.data, query.isFetching]);
 
   return query;
 }

@@ -17,7 +17,10 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useAuthStore } from '@/stores/auth.store';
 import { useChatStore } from '@/stores/chat.store';
 import { useOfferStore } from '@/stores/offer.store';
+import { useOrderChatStore } from '@/stores/order-chat.store';
+import { normalizeOrderChatSocketEvent } from '@/schemas/order-chat.schema';
 import { isOrderCurrent } from '@/lib/preorder-timing';
+import { haptics } from '@/lib/haptics';
 import { socketService } from '@/services/socket.service';
 import { showLocalNotification } from '@/services/notification.service';
 import { playSound } from '@/services/sound.service';
@@ -73,6 +76,7 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!accessToken) {
       socketService.disconnect();
+      useOrderChatStore.getState().reset();
       refreshAttempted.current = false;
       return;
     }
@@ -126,6 +130,15 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
     const unsubConnected = socketService.onConnected(() => {
       void queryClient.invalidateQueries({ queryKey: ['orders'] });
       void queryClient.invalidateQueries({ queryKey: ['driver', 'profile'] });
+      void useOrderChatStore
+        .getState()
+        .syncAllActiveDeltas()
+        .then(({ newIncomingCount }) => {
+          if (newIncomingCount > 0) {
+            void playSound('chat-message');
+            haptics.tap();
+          }
+        });
     });
 
     // Подписка на события для инвалидации React Query + local notifications
@@ -196,7 +209,13 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
      * здесь остался прежний ключ одного заказа: смена статуса диспетчером и
      * отмена доходили до экрана только со следующим опросом, до 30 секунд.
      */
-    const unsubStatus = socketService.onOrderStatus(() => {
+    const unsubStatus = socketService.onOrderStatus((data) => {
+      if (
+        data?.orderId &&
+        (data.status === 'completed' || data.status === 'canceled')
+      ) {
+        useOrderChatStore.getState().clearOrder(data.orderId);
+      }
       void queryClient.invalidateQueries({ queryKey: activeOrdersQueryKey });
       void queryClient.invalidateQueries({ queryKey: ['orders', 'available'] });
     });
@@ -214,6 +233,7 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
       // встречном заказе второй остаётся в работе.
       const canceledId = data?.orderId;
       if (canceledId) {
+        useOrderChatStore.getState().clearOrder(canceledId);
         queryClient.setQueryData<CurrentOrder[]>(activeOrdersQueryKey, (prev) =>
           prev?.filter((order) => order.id !== canceledId),
         );
@@ -304,6 +324,48 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
       }
     });
 
+    /**
+     * Сообщение от пассажира/диспетчера по активному заказу (`order:message`, HQ-017B).
+     */
+    const unsubOrderMessage = socketService.onOrderMessage((rawPayload) => {
+      const msg = normalizeOrderChatSocketEvent(rawPayload);
+      if (!msg) return;
+
+      const activeOrders =
+        queryClient.getQueryData<CurrentOrder[]>(activeOrdersQueryKey);
+      const chatStore = useOrderChatStore.getState();
+
+      if (
+        activeOrders !== undefined &&
+        !activeOrders.some((o) => o.id === msg.orderId) &&
+        !chatStore.isActiveOrder(msg.orderId)
+      ) {
+        return;
+      }
+
+      if (activeOrders === undefined) {
+        chatStore.registerActiveOrder(msg.orderId);
+        void queryClient.invalidateQueries({ queryKey: activeOrdersQueryKey });
+      }
+
+      const result = chatStore.receiveSocketMessage(msg);
+      if (!result.accepted || !result.shouldNotify) return;
+
+      void playSound('chat-message');
+      haptics.tap();
+
+      if (AppState.currentState !== 'active') {
+        const title =
+          msg.senderRole === 'dispatcher'
+            ? 'Диспетчер (чат заказа)'
+            : 'Сообщение от пассажира';
+        void showLocalNotification(title, msg.text || 'Открыть чат заказа', {
+          type: 'order_message',
+          orderId: msg.orderId,
+        });
+      }
+    });
+
     return () => {
       unsubConnectError();
       unsubConnected();
@@ -312,6 +374,7 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
       unsubCanceled();
       unsubBalance();
       unsubChat();
+      unsubOrderMessage();
       socketService.disconnect();
     };
   }, [accessToken, queryClient]);

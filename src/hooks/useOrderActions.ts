@@ -22,6 +22,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import * as ordersApi from '@/api/orders.api';
 import { useDriverStore } from '@/stores/driver.store';
+import { useOrderChatStore } from '@/stores/order-chat.store';
 import { driverLogger } from '@/services/logger.service';
 import { activeOrdersQueryKey } from '@/hooks/useCurrentOrder';
 import { ACTION_MUTATION_RETRY } from '@/lib/order-action-error';
@@ -57,6 +58,7 @@ export function useOrderActions() {
         extra: { orderId: vars.orderId, pickupEtaMin: vars.pickupEtaMin ?? null },
       });
       setStatus('on_order');
+      useOrderChatStore.getState().registerActiveOrder(vars.orderId);
       invalidateOrders();
     },
     onError: (err, vars) => logMutationError('accept_order', err, vars.orderId),
@@ -106,6 +108,7 @@ export function useOrderActions() {
       // заказе второй остаётся активным, и водитель должен продолжить его
       // выполнять. Статус тоже больше не назначается здесь — его выведет
       // `useActiveOrders` по тому, остались ли заказы.
+      useOrderChatStore.getState().clearOrder(vars.orderId);
       queryClient.setQueryData<CurrentOrder[]>(activeOrdersQueryKey, (prev) =>
         (prev ?? []).filter((order) => order.id !== vars.orderId),
       );

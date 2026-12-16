@@ -32,6 +32,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { TopBar } from '@/components/TopBar';
 import { DrawerMenu } from '@/components/DrawerMenu';
 import { useScheduledOrders } from '@/hooks/useScheduledOrders';
+import { useTotalOrderChatUnread } from '@/hooks/useOrderChat';
 import { spacing, text, useTheme } from '@/lib/theme';
 
 /** Высота полосы вкладок без учёта системных отступов. */
@@ -44,6 +45,7 @@ export default function TabsLayout() {
   // Счётчик на вкладке «Предзаказы». Запрос уже кэширован экраном — здесь
   // он не создаёт нового обращения к серверу.
   const scheduledCount = useScheduledOrders().data?.length ?? 0;
+  const orderChatUnread = useTotalOrderChatUnread();
 
   // Учитываем системные кнопки Android (navigation bar)
   const bottomPadding = Platform.OS === 'ios' ? insets.bottom : Math.max(insets.bottom, spacing.sm);
@@ -92,6 +94,12 @@ export default function TabsLayout() {
           options={{
             title: 'Заказ',
             tabBarIcon: ({ color, size }) => <Ionicons name="car" size={size} color={color} />,
+            tabBarBadge: orderChatUnread > 0 ? (orderChatUnread > 99 ? '99+' : orderChatUnread) : undefined,
+            tabBarBadgeStyle: {
+              backgroundColor: colors.danger,
+              color: colors.textInverse,
+              fontSize: 11,
+            },
           }}
         />
         <Tabs.Screen
