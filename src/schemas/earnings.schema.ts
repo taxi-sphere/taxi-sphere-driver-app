@@ -31,6 +31,9 @@ export const earningsResponseSchema = z.object({
       pickupAddress: z.string(),
       dropoffAddress: z.string(),
       paymentMethod: z.string(),
+      currency: z.string().nullish().default(null),
+      currencySymbol: z.string().nullish().default(null),
+      minorUnitDecimals: z.number().int().min(0).max(4).nullish().default(null),
     }),
   ),
   /**
@@ -46,4 +49,7 @@ export const earningsResponseSchema = z.object({
       }),
     )
     .nullish(),
+  currency: z.string().nullish().default(null),
+  currencySymbol: z.string().nullish().default(null),
+  minorUnitDecimals: z.number().int().min(0).max(4).nullish().default(null),
 });

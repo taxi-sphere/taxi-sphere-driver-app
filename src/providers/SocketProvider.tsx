@@ -13,13 +13,24 @@
 
 import { useEffect, useRef } from 'react';
 import { AppState } from 'react-native';
+import { router } from 'expo-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAuthStore } from '@/stores/auth.store';
+import { useBiddingStore } from '@/stores/bidding.store';
 import { useChatStore } from '@/stores/chat.store';
+import { useDriverStore } from '@/stores/driver.store';
 import { useOfferStore } from '@/stores/offer.store';
 import { useOrderChatStore } from '@/stores/order-chat.store';
 import { normalizeOrderChatSocketEvent } from '@/schemas/order-chat.schema';
+import { biddingOrderSchema, currentOrderSchema } from '@/schemas/order.schema';
+import {
+  clearBiddingOrderBidByIdCache,
+  removeBiddingOrderCache,
+  updateBiddingOrderPriceCache,
+  upsertBiddingOrderCache,
+} from '@/lib/bidding';
 import { isOrderCurrent } from '@/lib/preorder-timing';
+import { formatMoney } from '@/lib/utils';
 import { haptics } from '@/lib/haptics';
 import { socketService } from '@/services/socket.service';
 import { showLocalNotification } from '@/services/notification.service';
@@ -27,7 +38,13 @@ import { playSound } from '@/services/sound.service';
 import * as tokenService from '@/services/token.service';
 import { getApiBase, API_TIMEOUT_MS, fetchServerConfig } from '@/lib/constants';
 import { activeOrdersQueryKey } from '@/hooks/useCurrentOrder';
-import type { AvailableOrdersResponse, CurrentOrder } from '@/types/order';
+import { biddingOrdersQueryKey } from '@/hooks/useBiddingOrders';
+import type { DriverProfile } from '@/types/driver';
+import type {
+  AvailableOrdersResponse,
+  BiddingOrdersResponse,
+  CurrentOrder,
+} from '@/types/order';
 
 /** Попытка refresh токена, возвращает новый accessToken или null */
 async function tryRefreshToken(): Promise<string | null> {
@@ -77,6 +94,7 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
     if (!accessToken) {
       socketService.disconnect();
       useOrderChatStore.getState().reset();
+      useBiddingStore.getState().reset();
       refreshAttempted.current = false;
       return;
     }
@@ -268,9 +286,16 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
       void queryClient.invalidateQueries({ queryKey: ['driver', 'profile'] });
 
       const amount = Number(data?.amount ?? 0);
-      const sign = amount >= 0 ? '+' : '';
-      const formatted = `${sign}${amount.toLocaleString('ru-RU')} ₽`;
-      const balanceStr = `${Number(data?.balanceAfter ?? 0).toLocaleString('ru-RU')} ₽`;
+      const sign = amount > 0 ? '+' : '';
+      const cachedProfile = queryClient.getQueryData<DriverProfile>(['driver', 'profile']);
+      const payloadMeta = data as {
+        currencySymbol?: string | null;
+        minorUnitDecimals?: number | null;
+      };
+      const sym = payloadMeta?.currencySymbol ?? cachedProfile?.currencySymbol;
+      const dec = payloadMeta?.minorUnitDecimals ?? cachedProfile?.minorUnitDecimals;
+      const formatted = `${sign}${formatMoney(amount, sym, dec)}`;
+      const balanceStr = formatMoney(Number(data?.balanceAfter ?? 0), sym, dec);
 
       // Заголовок с деталями операции
       let title = 'Изменение баланса';
@@ -366,6 +391,197 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
       }
     });
 
+    /* --- События торгов / «Своя цена» (HQ-025) ----------------------------- */
+
+    const unsubBiddingOrderNew = socketService.onBiddingOrderNew((raw) => {
+      if (!raw || typeof raw !== 'object') return;
+      const rawObj = raw as { order?: unknown; serverTime?: string };
+      const serverTime = rawObj.serverTime;
+      if (serverTime) useBiddingStore.getState().setServerTime(serverTime);
+
+      const candidate = rawObj.order ?? raw;
+      const parsed = biddingOrderSchema.safeParse(candidate);
+      if (parsed.success) {
+        queryClient.setQueryData<BiddingOrdersResponse>(
+          biddingOrdersQueryKey,
+          (prev) => upsertBiddingOrderCache(prev, parsed.data, serverTime),
+        );
+        if (useDriverStore.getState().status !== 'offline') {
+          void playSound('order-available');
+          haptics.tap();
+          if (AppState.currentState !== 'active') {
+            const priceLabel = formatMoney(
+              parsed.data.clientPrice,
+              parsed.data.currencySymbol,
+              parsed.data.minorUnitDecimals,
+            );
+            void showLocalNotification(
+              `Торги · ${priceLabel}`,
+              parsed.data.pickupAddress || 'Доступен новый заказ на торгах',
+              { type: 'bidding_order_new', orderId: parsed.data.id },
+            );
+          }
+        }
+      }
+      void queryClient.invalidateQueries({ queryKey: biddingOrdersQueryKey });
+    });
+
+    const unsubBiddingPriceUpdated = socketService.onBiddingOrderPriceUpdated(
+      (data) => {
+        if (!data?.orderId) return;
+        if (data.serverTime) useBiddingStore.getState().setServerTime(data.serverTime);
+        const nextPrice = data.clientPrice ?? data.clientOfferedPrice;
+        if (typeof nextPrice === 'number' && Number.isFinite(nextPrice)) {
+          let previousPrice: number | null = null;
+          queryClient.setQueryData<BiddingOrdersResponse>(
+            biddingOrdersQueryKey,
+            (prev) => {
+              const updated = updateBiddingOrderPriceCache(prev, {
+                orderId: data.orderId,
+                clientPrice: nextPrice,
+                priceVersion: data.priceVersion,
+                biddingExpiresAt: data.biddingExpiresAt,
+                serverTime: data.serverTime,
+              });
+              previousPrice = updated.previousPrice;
+              return updated.next;
+            },
+          );
+          if (previousPrice != null && previousPrice !== nextPrice) {
+            useBiddingStore
+              .getState()
+              .markPriceUpdated(data.orderId, previousPrice, nextPrice);
+          }
+        }
+        void queryClient.invalidateQueries({ queryKey: biddingOrdersQueryKey });
+      },
+    );
+
+    const unsubBiddingOrderClosed = socketService.onBiddingOrderClosed((data) => {
+      if (!data?.orderId) return;
+      if (data.serverTime) useBiddingStore.getState().setServerTime(data.serverTime);
+      useBiddingStore.getState().clearPriceFlash(data.orderId);
+      queryClient.setQueryData<BiddingOrdersResponse>(
+        biddingOrdersQueryKey,
+        (prev) => removeBiddingOrderCache(prev, data.orderId, data.serverTime),
+      );
+      void queryClient.invalidateQueries({ queryKey: biddingOrdersQueryKey });
+    });
+
+    const unsubBiddingBidAccepted = socketService.onBiddingBidAccepted((data) => {
+      if (!data?.orderId) return;
+      if (data.serverTime) useBiddingStore.getState().setServerTime(data.serverTime);
+      useBiddingStore.getState().clearPriceFlash(data.orderId);
+      queryClient.setQueryData<BiddingOrdersResponse>(
+        biddingOrdersQueryKey,
+        (prev) => removeBiddingOrderCache(prev, data.orderId, data.serverTime),
+      );
+
+      useDriverStore.getState().setStatus('on_order');
+      useOrderChatStore.getState().registerActiveOrder(data.orderId);
+
+      if (data.order) {
+        const parsedOrder = currentOrderSchema.safeParse(data.order);
+        if (parsedOrder.success) {
+          queryClient.setQueryData<CurrentOrder[]>(activeOrdersQueryKey, (prev) => {
+            const list = prev ?? [];
+            const exists = list.some((o) => o.id === parsedOrder.data.id);
+            return exists
+              ? list.map((o) => (o.id === parsedOrder.data.id ? parsedOrder.data : o))
+              : [parsedOrder.data, ...list];
+          });
+        }
+      }
+
+      void queryClient.invalidateQueries({ queryKey: activeOrdersQueryKey });
+      void queryClient.invalidateQueries({ queryKey: ['orders'] });
+      void playSound('new-order');
+      haptics.confirm();
+
+      if (AppState.currentState !== 'active') {
+        const priceLabel = formatMoney(
+          data.agreedPrice,
+          data.currencySymbol ?? data.order?.currencySymbol,
+          data.minorUnitDecimals ?? data.order?.minorUnitDecimals,
+        );
+        void showLocalNotification(
+          'Ваша ставка принята!',
+          `Поездка по договорной цене ${priceLabel}`,
+          { type: 'bidding_bid_accepted', orderId: data.orderId },
+        );
+      }
+
+      try {
+        router.replace('/(main)/(tabs)/current');
+      } catch {
+        // Маршрутизатор ещё не смонтирован (редкий старт из фона)
+      }
+    });
+
+    const unsubBiddingBidRejected = socketService.onBiddingBidRejected((data) => {
+      if (!data?.orderId) return;
+      if (data.serverTime) useBiddingStore.getState().setServerTime(data.serverTime);
+
+      if (data.reason === 'order_canceled') {
+        queryClient.setQueryData<BiddingOrdersResponse>(
+          biddingOrdersQueryKey,
+          (prev) => removeBiddingOrderCache(prev, data.orderId, data.serverTime),
+        );
+        useBiddingStore.getState().showNotice('info', 'Заказ отменён клиентом');
+      } else {
+        queryClient.setQueryData<BiddingOrdersResponse>(
+          biddingOrdersQueryKey,
+          (prev) =>
+            clearBiddingOrderBidByIdCache(
+              prev,
+              data.orderId,
+              data.bidId,
+              data.serverTime,
+            ),
+        );
+        useBiddingStore
+          .getState()
+          .showNotice('info', 'Клиент выбрал другого водителя');
+      }
+      void queryClient.invalidateQueries({ queryKey: biddingOrdersQueryKey });
+    });
+
+    const handleBidExpiredOrStatus = (data: {
+      orderId?: string;
+      bidId?: string;
+      status?: string;
+      serverTime?: string;
+    }) => {
+      if (!data?.orderId) return;
+      if (data.serverTime) useBiddingStore.getState().setServerTime(data.serverTime);
+      queryClient.setQueryData<BiddingOrdersResponse>(
+        biddingOrdersQueryKey,
+        (prev) =>
+          clearBiddingOrderBidByIdCache(
+            prev,
+            data.orderId!,
+            data.bidId ?? '',
+            data.serverTime,
+          ),
+      );
+      void queryClient.invalidateQueries({ queryKey: biddingOrdersQueryKey });
+      useBiddingStore
+        .getState()
+        .showNotice(
+          'info',
+          data.status === 'canceled_driver_busy'
+            ? 'Ставка снята: вы заняты другим заказом'
+            : 'Время действия вашей ставки истекло',
+        );
+    };
+
+    const unsubBiddingBidExpired = socketService.onBiddingBidExpired(
+      handleBidExpiredOrStatus,
+    );
+    const unsubBiddingBidStatus = socketService.onBiddingBidStatus(
+      handleBidExpiredOrStatus,
+    );
+
     return () => {
       unsubConnectError();
       unsubConnected();
@@ -375,6 +591,13 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
       unsubBalance();
       unsubChat();
       unsubOrderMessage();
+      unsubBiddingOrderNew();
+      unsubBiddingPriceUpdated();
+      unsubBiddingOrderClosed();
+      unsubBiddingBidAccepted();
+      unsubBiddingBidRejected();
+      unsubBiddingBidExpired();
+      unsubBiddingBidStatus();
       socketService.disconnect();
     };
   }, [accessToken, queryClient]);

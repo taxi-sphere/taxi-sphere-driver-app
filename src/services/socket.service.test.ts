@@ -262,3 +262,98 @@ describe('служебные события', () => {
     expect(seen).toHaveBeenCalledWith(wrappedPayload);
   });
 });
+
+describe('события торгов (bidding:*, HQ-025)', () => {
+  it('подписки на все события торгов доставляют payload и переживают переподключение', () => {
+    const onNew = vi.fn();
+    const onPrice = vi.fn();
+    const onClosed = vi.fn();
+    const onAccepted = vi.fn();
+    const onRejected = vi.fn();
+    const onExpired = vi.fn();
+    const onStatus = vi.fn();
+
+    // Подписка ДО создания сокета (как в SocketProvider)
+    const u1 = socketService.onBiddingOrderNew(onNew);
+    const u2 = socketService.onBiddingOrderPriceUpdated(onPrice);
+    const u3 = socketService.onBiddingOrderClosed(onClosed);
+    const u4 = socketService.onBiddingBidAccepted(onAccepted);
+    const u5 = socketService.onBiddingBidRejected(onRejected);
+    const u6 = socketService.onBiddingBidExpired(onExpired);
+    const u7 = socketService.onBiddingBidStatus(onStatus);
+
+    socketService.connect('token-1');
+    const firstSocket = lastSocket();
+
+    firstSocket.emitFromServer('bidding:order_new', { id: 'o-1', clientPrice: 280 });
+    firstSocket.emitFromServer('bidding:order_price_updated', {
+      orderId: 'o-1',
+      clientPrice: 310,
+      priceVersion: 2,
+    });
+    expect(onNew).toHaveBeenCalledWith({ id: 'o-1', clientPrice: 280 });
+    expect(onPrice).toHaveBeenCalledWith({
+      orderId: 'o-1',
+      clientPrice: 310,
+      priceVersion: 2,
+    });
+
+    // Переподключение: создаётся новый сокет, подписки должны переехать
+    socketService.connect('token-2');
+    const secondSocket = lastSocket();
+
+    // Старый сокет больше никого не будит
+    firstSocket.emitFromServer('bidding:order_closed', { orderId: 'ghost' });
+    expect(onClosed).not.toHaveBeenCalled();
+
+    secondSocket.emitFromServer('bidding:order_closed', { orderId: 'o-1', reason: 'assigned' });
+    secondSocket.emitFromServer('bidding:bid_accepted', {
+      orderId: 'o-2',
+      bidId: 'b-1',
+      agreedPrice: 350,
+    });
+    secondSocket.emitFromServer('bidding:bid_rejected', {
+      orderId: 'o-3',
+      bidId: 'b-2',
+      reason: 'another_bid_selected',
+    });
+    secondSocket.emitFromServer('bidding:bid_expired', {
+      orderId: 'o-4',
+      bidId: 'b-3',
+    });
+    secondSocket.emitFromServer('bidding:bid_status', {
+      orderId: 'o-5',
+      bidId: 'b-4',
+      status: 'canceled_driver_busy',
+    });
+
+    expect(onClosed).toHaveBeenCalledWith({ orderId: 'o-1', reason: 'assigned' });
+    expect(onAccepted).toHaveBeenCalledWith({
+      orderId: 'o-2',
+      bidId: 'b-1',
+      agreedPrice: 350,
+    });
+    expect(onRejected).toHaveBeenCalledWith({
+      orderId: 'o-3',
+      bidId: 'b-2',
+      reason: 'another_bid_selected',
+    });
+    expect(onExpired).toHaveBeenCalledWith({ orderId: 'o-4', bidId: 'b-3' });
+    expect(onStatus).toHaveBeenCalledWith({
+      orderId: 'o-5',
+      bidId: 'b-4',
+      status: 'canceled_driver_busy',
+    });
+
+    // Отписка очищает все обработчики
+    u1();
+    u2();
+    u3();
+    u4();
+    u5();
+    u6();
+    u7();
+    secondSocket.emitFromServer('bidding:order_new', { id: 'o-99' });
+    expect(onNew).toHaveBeenCalledTimes(1);
+  });
+});

@@ -45,7 +45,7 @@ import { useChatStore } from '@/stores/chat.store';
 import { useNewsStore } from '@/stores/news.store';
 import { useLocationTracking } from '@/hooks/useLocationTracking';
 import { useConnectionStore } from '@/stores/connection.store';
-import { formatCurrency } from '@/lib/utils';
+import { formatMoney } from '@/lib/utils';
 import {
   icon as iconTokens,
   radius,
@@ -255,7 +255,11 @@ export function TopBar({ onMenuPress }: TopBarProps) {
           >
             <Ionicons name="wallet-outline" size={iconTokens.xs} color={colors.textMuted} />
             <AppText variant="label" weight="700">
-              {formatCurrency(profile.balance ?? 0)}
+              {formatMoney(
+                profile.balance ?? 0,
+                profile.currencySymbol,
+                profile.minorUnitDecimals,
+              )}
             </AppText>
             <Ionicons name="chevron-forward" size={12} color={colors.textMuted} />
           </Pressable>

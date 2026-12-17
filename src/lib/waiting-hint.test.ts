@@ -154,4 +154,37 @@ describe('waitingTermsText', () => {
   it('секунды округляются до минут', () => {
     expect(waitingTermsText(200, 6)).toBe('Бесплатно 3 мин, дальше 6 ₽/мин');
   });
+
+  it('форматирует ожидание в KZT и USD без хардкода рублей', () => {
+    expect(
+      waitingHint(
+        state({
+          waitingOn: true,
+          waitingSec: 420,
+          cost: 250,
+          currencySymbol: '₸',
+          minorUnitDecimals: 0,
+        }),
+      ),
+    ).toEqual({ text: '7:00 · 250 ₸', paid: true });
+
+    expect(
+      waitingHint(
+        state({
+          waitingOn: true,
+          waitingSec: 420,
+          cost: 1.5,
+          currencySymbol: '$',
+          minorUnitDecimals: 2,
+        }),
+      ),
+    ).toEqual({ text: '7:00 · 1.50 $', paid: true });
+
+    expect(waitingTermsText(300, 0.5, '$', 2)).toBe(
+      'Бесплатно 5 мин, дальше 0.50 $/мин',
+    );
+    expect(waitingTermsText(300, 100, '₸', 0)).toBe(
+      'Бесплатно 5 мин, дальше 100 ₸/мин',
+    );
+  });
 });

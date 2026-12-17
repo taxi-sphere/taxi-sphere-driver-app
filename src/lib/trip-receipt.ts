@@ -18,18 +18,22 @@
  *   единственный, кто знает тариф. Модуль лишь раскладывает уже посчитанное
  *   так, чтобы показанное не противоречило само себе.
  *
- * @dependencies: нет (чистые функции)
+ * @dependencies: ./utils (чистые функции)
  * @created: 2026-09-09 (1.5.48)
  */
+
+import { formatMoney } from './utils';
+
+export { formatMoney };
 
 /**
  * Сколько из итога приходится на саму поездку — всё, что не ожидание.
  *
- * ПОРЯДОК ДЕЙСТВИЙ ВАЖЕН: сначала округляем, потом вычитаем. Наоборот —
- * `round(total - waitingCost)` — и чек перестаёт сходиться, потому что на
- * экране стоят округлённые слагаемые, а не исходные. Здесь остаток
- * вычисляется от ТЕХ ЖЕ чисел, которые водитель видит, и сложение их
- * взглядом всегда даёт итог.
+ * ПОРЯДОК ДЕЙСТВИЙ ВАЖЕН: сначала округляем до точности валюты
+ * (`minorUnitDecimals`), потом вычитаем. Наоборот — `round(total - waitingCost)` —
+ * и чек перестаёт сходиться, потому что на экране стоят округлённые слагаемые,
+ * а не исходные. Здесь остаток вычисляется от ТЕХ ЖЕ чисел, которые водитель
+ * видит, и сложение их взглядом всегда даёт итог.
  *
  * Разница округления оседает в «поездке», а не в «ожидании». Это намеренно:
  * ожидание — то, что оспаривают, и оно должно совпадать с отдельно
@@ -39,10 +43,22 @@
  * или округление тарифа способны сделать итог меньше стоимости ожидания, а
  * строку с минусом водителю нечем объяснить.
  */
-export function rideCostOf(total: number, waitingCost: number): number {
-  const shownTotal = Math.round(numberOr0(total));
-  const shownWaiting = Math.round(numberOr0(waitingCost));
-  return Math.max(0, shownTotal - shownWaiting);
+export function rideCostOf(
+  total: number,
+  waitingCost: number,
+  minorUnitDecimals = 0,
+): number {
+  const decimals = Number.isFinite(minorUnitDecimals)
+    ? Math.max(0, Math.min(4, Math.floor(minorUnitDecimals)))
+    : 0;
+  const factor = 10 ** decimals;
+  const roundUnit = (v: number) =>
+    Math.round((numberOr0(v) + Number.EPSILON) * factor) / factor;
+
+  const shownTotal = roundUnit(total);
+  const shownWaiting = roundUnit(waitingCost);
+  const diff = Math.round((shownTotal - shownWaiting + Number.EPSILON) * factor) / factor;
+  return Math.max(0, Object.is(diff, -0) ? 0 : diff);
 }
 
 /** Мусор из сети (`NaN`, `undefined` после разбора) не должен течь в чек. */

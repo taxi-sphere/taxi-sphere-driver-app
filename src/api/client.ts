@@ -124,13 +124,16 @@ export const api: KyInstance = ky.create({
       async (error: HTTPError) => {
         const { request, response } = error;
 
-        // Пытаемся вытащить человеческий текст из тела ответа { error: '...' }
+        // Пытаемся вытащить человеческий текст и код из тела ответа { error, code, details }
         let serverMessage: string | undefined;
         try {
           const data = (await response.clone().json()) as
-            | { error?: string; message?: string }
+            | { error?: string; message?: string; code?: string; details?: unknown }
             | null;
           serverMessage = data?.error ?? data?.message;
+          const enriched = error as HTTPError & { code?: string; details?: unknown };
+          if (typeof data?.code === 'string') enriched.code = data.code;
+          if (data?.details !== undefined) enriched.details = data.details;
         } catch {
           // тело не JSON — оставляем стандартное сообщение
         }
@@ -231,6 +234,22 @@ export async function apiPatch<T>(
     return await api.patch(buildUrl(path), { json, ...options }).json<T>();
   } catch (err) {
     logNetworkError('PATCH', path, err);
+    throw err;
+  }
+}
+
+/** DELETE-запрос с типизированным ответом */
+export async function apiDelete<T>(
+  path: string,
+  options?: Options,
+): Promise<T> {
+  try {
+    const res = await api.delete(buildUrl(path), options);
+    const raw = await res.text();
+    if (!raw.trim()) return {} as T;
+    return JSON.parse(raw) as T;
+  } catch (err) {
+    logNetworkError('DELETE', path, err);
     throw err;
   }
 }

@@ -8,6 +8,52 @@
  */
 
 import { z } from 'zod';
+import { resolveCurrencyMeta } from '@/lib/utils';
+
+export const orderBiddingStatusSchema = z.enum([
+  'bidding_open',
+  'bid_selected',
+  'bidding_expired',
+  'bidding_canceled',
+]);
+
+export const orderBidTypeSchema = z.enum(['accept_client_price', 'counter_offer']);
+
+export const orderBidStatusSchema = z.enum([
+  'active',
+  'superseded',
+  'accepted',
+  'rejected_by_client',
+  'withdrawn_by_driver',
+  'expired',
+  'canceled_order',
+  'canceled_driver_busy',
+]);
+
+export const driverOrderBidSchema = z
+  .object({
+    id: z.string(),
+    bidType: orderBidTypeSchema.default('counter_offer'),
+    price: z.number().optional(),
+    proposedPrice: z.number().optional(),
+    revision: z.number().int().min(1).default(1),
+    expiresAt: z.string(),
+    orderPriceVersion: z.number().int().min(1).default(1),
+    etaMin: z.number().nullish().default(null),
+    status: orderBidStatusSchema.optional().default('active'),
+    createdAt: z.string().nullish().default(null),
+  })
+  .transform((raw) => ({
+    id: raw.id,
+    bidType: raw.bidType,
+    price: raw.price ?? raw.proposedPrice ?? 0,
+    revision: raw.revision,
+    expiresAt: raw.expiresAt,
+    orderPriceVersion: raw.orderPriceVersion,
+    etaMin: raw.etaMin ?? null,
+    status: raw.status,
+    createdAt: raw.createdAt ?? null,
+  }));
 
 const paymentMethodSchema = z.enum(['cash', 'card', 'bonus']).nullable();
 
@@ -128,7 +174,207 @@ export const availableOrderSchema = z.object({
    */
   confirmationRequestedAt: z.string().nullish().default(null),
   confirmedAt: z.string().nullish().default(null),
+  isBidding: z.boolean().nullish().default(false),
+  biddingStatus: orderBiddingStatusSchema.nullish().default(null),
+  clientOfferedPrice: z.number().nullish().default(null),
+  clientPrice: z.number().nullish().default(null),
+  tariffEstimatedPrice: z.number().nullish().default(null),
+  agreedPrice: z.number().nullish().default(null),
+  finalPrice: z.number().nullish().default(null),
+  priceVersion: z.number().int().min(1).nullish().default(null),
+  biddingExpiresAt: z.string().nullish().default(null),
+  counterSteps: z.array(z.number()).nullish().default(null),
+  counterStepPresets: z.array(z.number()).nullish().default(null),
+  myActiveBid: driverOrderBidSchema.nullish().default(null),
+  myBid: driverOrderBidSchema.nullish().default(null),
+  currency: z.string().nullish().default(null),
+  currencySymbol: z.string().nullish().default(null),
+  minorUnitDecimals: z.number().int().min(0).max(4).nullish().default(null),
+})
+  .transform((raw) => {
+    const currencyMeta = resolveCurrencyMeta({
+      currency: raw.currency,
+      currencySymbol: raw.currencySymbol,
+      minorUnitDecimals: raw.minorUnitDecimals,
+    });
+    const {
+      clientPrice: rawClientPrice,
+      counterStepPresets: rawStepPresets,
+      myBid: rawMyBid,
+      ...rest
+    } = raw;
+    return {
+      ...rest,
+      isBidding: Boolean(raw.isBidding),
+      clientOfferedPrice: raw.clientOfferedPrice ?? rawClientPrice ?? null,
+      counterSteps: raw.counterSteps ?? rawStepPresets ?? [],
+      myActiveBid: raw.myActiveBid ?? rawMyBid ?? null,
+      currency: currencyMeta.currency,
+      currencySymbol: currencyMeta.currencySymbol,
+      minorUnitDecimals: currencyMeta.minorUnitDecimals,
+    };
+  });
+
+export const biddingOrderSchema = z
+  .object({
+    id: z.string(),
+    orderNumber: z.number(),
+    isBidding: z.boolean().optional().default(true),
+    biddingStatus: orderBiddingStatusSchema.nullish().default('bidding_open'),
+    tariffId: z.string().nullish().default(null),
+    tariffName: z.string().nullable().default(null),
+    serviceName: z.string().nullish().default(null),
+    cityLabel: z.string().nullish().default(null),
+    pickupAddress: z.string(),
+    pickupLat: z.number().nullable().default(null),
+    pickupLng: z.number().nullable().default(null),
+    pickupNote: z.string().nullish().default(null),
+    dropoffAddress: z.string().nullable().default(null),
+    dropoffLat: z.number().nullable().default(null),
+    dropoffLng: z.number().nullable().default(null),
+    dropoffNote: z.string().nullish().default(null),
+    stopsCount: z.number().optional().default(0),
+    stops: z.array(orderStopSchema).optional().default([]),
+    distanceToPickupKm: z.number().nullish().default(null),
+    distanceToPickup: z.number().nullish().default(null),
+    estimatedPickupMin: z.number().nullish().default(null),
+    estimatedKm: z.number().nullable().default(null),
+    estimatedMin: z.number().nullish().default(null),
+    paymentMethod: paymentMethodSchema.optional().default(null),
+    comment: z.string().nullable().default(null),
+    carOptions: z.array(z.string()).nullish().default(null),
+    options: z.array(orderOptionSchema).optional().default([]),
+    clientPrice: z.number().nullish().default(null),
+    clientOfferedPrice: z.number().nullish().default(null),
+    estimatedPrice: z.number().nullish().default(null),
+    tariffEstimatedPrice: z.number().nullish().default(null),
+    agreedPrice: z.number().nullish().default(null),
+    currency: z.string().nullish().default(null),
+    currencySymbol: z.string().nullish().default(null),
+    minorUnitDecimals: z.number().int().min(0).max(4).nullish().default(null),
+    priceVersion: z.number().int().min(1).optional().default(1),
+    biddingExpiresAt: z.string(),
+    counterStepPresets: z.array(z.number()).nullish().default(null),
+    counterSteps: z.array(z.number()).nullish().default(null),
+    allowFreePriceInput: z.boolean().optional().default(true),
+    minCounterPrice: z.number().nullish().default(null),
+    maxCounterPrice: z.number().nullish().default(null),
+    myBid: driverOrderBidSchema.nullish().default(null),
+    myActiveBid: driverOrderBidSchema.nullish().default(null),
+    createdAt: z.string().optional(),
+  })
+  .transform((raw) => {
+    const currencyMeta = resolveCurrencyMeta({
+      currency: raw.currency,
+      currencySymbol: raw.currencySymbol,
+      minorUnitDecimals: raw.minorUnitDecimals,
+    });
+    const resolvedClientPrice =
+      raw.clientOfferedPrice ?? raw.clientPrice ?? raw.estimatedPrice ?? 0;
+    const resolvedSteps = raw.counterSteps ?? raw.counterStepPresets ?? [];
+    const resolvedBid = raw.myActiveBid ?? raw.myBid ?? null;
+    const resolvedDistanceToPickup =
+      raw.distanceToPickupKm ?? raw.distanceToPickup ?? null;
+    const resolvedCarOptions =
+      raw.carOptions ??
+      (raw.options.length > 0
+        ? raw.options.map((o) => (o.details ? `${o.name}: ${o.details}` : o.name))
+        : []);
+
+    // Явно собираем только разрешённые поля (без clientPhone / pickupEntrance).
+    return {
+      id: raw.id,
+      orderNumber: raw.orderNumber,
+      isBidding: raw.isBidding,
+      biddingStatus: raw.biddingStatus ?? 'bidding_open',
+      tariffId: raw.tariffId ?? null,
+      tariffName: raw.tariffName,
+      serviceName: raw.serviceName ?? null,
+      cityLabel: raw.cityLabel ?? null,
+      pickupAddress: raw.pickupAddress,
+      pickupLat: raw.pickupLat,
+      pickupLng: raw.pickupLng,
+      pickupNote: raw.pickupNote ?? null,
+      dropoffAddress: raw.dropoffAddress,
+      dropoffLat: raw.dropoffLat,
+      dropoffLng: raw.dropoffLng,
+      dropoffNote: raw.dropoffNote ?? null,
+      stopsCount: raw.stopsCount,
+      stops: raw.stops,
+      distanceToPickupKm: resolvedDistanceToPickup,
+      estimatedPickupMin: raw.estimatedPickupMin ?? null,
+      estimatedKm: raw.estimatedKm,
+      estimatedMin: raw.estimatedMin ?? null,
+      paymentMethod: raw.paymentMethod,
+      comment: raw.comment,
+      carOptions: resolvedCarOptions,
+      options: raw.options,
+      clientPrice: resolvedClientPrice,
+      clientOfferedPrice: resolvedClientPrice,
+      tariffEstimatedPrice: raw.tariffEstimatedPrice ?? null,
+      agreedPrice: raw.agreedPrice ?? null,
+      currency: currencyMeta.currency,
+      currencySymbol: currencyMeta.currencySymbol,
+      minorUnitDecimals: currencyMeta.minorUnitDecimals,
+      priceVersion: raw.priceVersion,
+      biddingExpiresAt: raw.biddingExpiresAt,
+      counterStepPresets: resolvedSteps,
+      counterSteps: resolvedSteps,
+      allowFreePriceInput: raw.allowFreePriceInput,
+      minCounterPrice: raw.minCounterPrice ?? null,
+      maxCounterPrice: raw.maxCounterPrice ?? null,
+      myBid: resolvedBid,
+      myActiveBid: resolvedBid,
+      createdAt: raw.createdAt,
+    };
+  });
+
+const biddingOrdersPayloadSchema = z
+  .object({
+    serverTime: z.string().optional(),
+    activeBidsCount: z.number().int().min(0).optional().default(0),
+    maxActiveBidsPerDriver: z.number().int().min(1).optional().default(3),
+    orders: z.array(biddingOrderSchema).optional(),
+    items: z.array(biddingOrderSchema).optional(),
+  })
+  .refine((raw) => raw.orders !== undefined || raw.items !== undefined, {
+    message: 'Ожидается массив orders или items',
+  })
+  .transform((raw) => ({
+    serverTime: raw.serverTime ?? new Date().toISOString(),
+    activeBidsCount: raw.activeBidsCount,
+    maxActiveBidsPerDriver: raw.maxActiveBidsPerDriver,
+    orders: raw.orders ?? raw.items ?? [],
+  }));
+
+export const biddingOrdersResponseSchema = z
+  .union([
+    z.object({ data: biddingOrdersPayloadSchema }).transform((r) => r.data),
+    biddingOrdersPayloadSchema,
+  ]);
+
+const placeBidPayloadSchema = z.object({
+  bid: driverOrderBidSchema,
+  activeBidsCount: z.number().int().min(0).optional().default(0),
+  maxActiveBidsPerDriver: z.number().int().min(1).optional().default(3),
+  serverTime: z.string().optional().default(() => new Date().toISOString()),
 });
+
+export const placeBidResponseSchema = z.union([
+  z.object({ data: placeBidPayloadSchema }).transform((r) => r.data),
+  placeBidPayloadSchema,
+]);
+
+const withdrawBidPayloadSchema = z.object({
+  bidId: z.string(),
+  status: z.string().optional().default('withdrawn_by_driver'),
+  activeBidsCount: z.number().int().min(0).optional().default(0),
+});
+
+export const withdrawBidResponseSchema = z.union([
+  z.object({ data: withdrawBidPayloadSchema }).transform((r) => r.data),
+  withdrawBidPayloadSchema,
+]);
 
 /**
  * Мета доступных заказов.
@@ -160,6 +406,7 @@ const availableOrdersMetaSchema = z.object({
 export const availableOrdersResponseSchema = z.object({
   items: z.array(availableOrderSchema),
   meta: availableOrdersMetaSchema.optional(),
+  biddingOrders: z.array(biddingOrderSchema).optional(),
 });
 
 /**
@@ -200,7 +447,7 @@ export const currentOrderSchema = z.object({
     'completed',
     'canceled',
   ]),
-  clientPhone: z.string(),
+  clientPhone: z.string().nullish().default(null),
   clientName: z.string().nullable(),
   pickupAddress: z.string(),
   pickupLat: z.number().nullable(),
@@ -245,7 +492,46 @@ export const currentOrderSchema = z.object({
   // Счётчик: `nullish` — у сервера старше v1.100.2 его нет, и строка «на
   // счётчике» на экране просто не появляется.
   meter: orderMeterSchema.nullish().default(null),
-});
+  isBidding: z.boolean().nullish().default(false),
+  biddingStatus: orderBiddingStatusSchema.nullish().default(null),
+  clientOfferedPrice: z.number().nullish().default(null),
+  clientPrice: z.number().nullish().default(null),
+  tariffEstimatedPrice: z.number().nullish().default(null),
+  agreedPrice: z.number().nullish().default(null),
+  finalPrice: z.number().nullish().default(null),
+  priceVersion: z.number().int().min(1).nullish().default(null),
+  biddingExpiresAt: z.string().nullish().default(null),
+  counterSteps: z.array(z.number()).nullish().default(null),
+  counterStepPresets: z.array(z.number()).nullish().default(null),
+  myActiveBid: driverOrderBidSchema.nullish().default(null),
+  myBid: driverOrderBidSchema.nullish().default(null),
+  currency: z.string().nullish().default(null),
+  currencySymbol: z.string().nullish().default(null),
+  minorUnitDecimals: z.number().int().min(0).max(4).nullish().default(null),
+})
+  .transform((raw) => {
+    const currencyMeta = resolveCurrencyMeta({
+      currency: raw.currency,
+      currencySymbol: raw.currencySymbol,
+      minorUnitDecimals: raw.minorUnitDecimals,
+    });
+    const {
+      clientPrice: rawClientPrice,
+      counterStepPresets: rawStepPresets,
+      myBid: rawMyBid,
+      ...rest
+    } = raw;
+    return {
+      ...rest,
+      isBidding: Boolean(raw.isBidding),
+      clientOfferedPrice: raw.clientOfferedPrice ?? rawClientPrice ?? null,
+      counterSteps: raw.counterSteps ?? rawStepPresets ?? [],
+      myActiveBid: raw.myActiveBid ?? rawMyBid ?? null,
+      currency: currencyMeta.currency,
+      currencySymbol: currencyMeta.currencySymbol,
+      minorUnitDecimals: currencyMeta.minorUnitDecimals,
+    };
+  });
 
 /**
  * Все активные заказы водителя (`GET /driver/orders/active`, сервер

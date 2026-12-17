@@ -28,7 +28,7 @@ import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useEarnings } from '@/hooks/useEarnings';
 import { useDriverProfile } from '@/hooks/useDriverProfile';
-import { formatCurrency, formatTime } from '@/lib/utils';
+import { formatMoney, formatTime } from '@/lib/utils';
 import { BalanceCard } from '@/components/earnings/BalanceCard';
 import { EarningsChart } from '@/components/earnings/EarningsChart';
 import {
@@ -114,6 +114,9 @@ export default function EarningsScreen() {
   const isNetworkOnline = useConnectionStore((s) => s.isNetworkOnline);
   const { data: profile } = useDriverProfile();
 
+  const currencySymbol = data?.currencySymbol ?? profile?.currencySymbol;
+  const minorUnitDecimals = data?.minorUnitDecimals ?? profile?.minorUnitDecimals;
+
   const daily = data?.daily ?? [];
 
   const header = (
@@ -122,6 +125,8 @@ export default function EarningsScreen() {
         balance={profile?.balance ?? 0}
         periodEarnings={data?.period.totalEarnings}
         periodLabel={PERIOD_LABELS[period]}
+        currencySymbol={currencySymbol}
+        minorUnitDecimals={minorUnitDecimals}
         onWithdraw={() => router.push('/(main)/payout' as never)}
       />
 
@@ -138,7 +143,11 @@ export default function EarningsScreen() {
       <Surface level={1} padded={false} style={[styles.stats, staleStyle]}>
         <Stat
           label="Заработок"
-          value={formatCurrency(data?.period.totalEarnings ?? 0)}
+          value={formatMoney(
+            data?.period.totalEarnings ?? 0,
+            currencySymbol,
+            minorUnitDecimals,
+          )}
           icon="cash-outline"
           accent={colors.success}
         />
@@ -152,7 +161,11 @@ export default function EarningsScreen() {
         <Divider vertical size={36} />
         <Stat
           label="Средний чек"
-          value={formatCurrency(data?.period.averagePrice ?? 0)}
+          value={formatMoney(
+            data?.period.averagePrice ?? 0,
+            currencySymbol,
+            minorUnitDecimals,
+          )}
           icon="trending-up-outline"
           accent={colors.info}
         />
@@ -165,6 +178,8 @@ export default function EarningsScreen() {
           <EarningsChart
             data={daily}
             title={`Заработок · ${PERIOD_LABELS[period].toLowerCase()}`}
+            currencySymbol={currencySymbol}
+            minorUnitDecimals={minorUnitDecimals}
           />
         </View>
       )}
@@ -227,7 +242,13 @@ export default function EarningsScreen() {
         keyExtractor={(item) => item.id}
         ListHeaderComponent={header}
         contentContainerStyle={styles.list}
-        renderItem={({ item }) => <TripRow order={item} />}
+        renderItem={({ item }) => (
+          <TripRow
+            order={item}
+            fallbackCurrencySymbol={currencySymbol}
+            fallbackMinorUnitDecimals={minorUnitDecimals}
+          />
+        )}
         ItemSeparatorComponent={() => <Divider />}
         refreshControl={
           <RefreshControl
@@ -276,7 +297,15 @@ function Stat({
   );
 }
 
-function TripRow({ order }: { order: RecentOrder }) {
+function TripRow({
+  order,
+  fallbackCurrencySymbol,
+  fallbackMinorUnitDecimals,
+}: {
+  order: RecentOrder;
+  fallbackCurrencySymbol?: string | null;
+  fallbackMinorUnitDecimals?: number | null;
+}) {
   const styles = useThemedStyles(createStyles);
 
   return (
@@ -291,7 +320,11 @@ function TripRow({ order }: { order: RecentOrder }) {
         </AppText>
       </View>
       <AppText variant="bodyStrong" tone="success">
-        {formatCurrency(order.finalPrice)}
+        {formatMoney(
+          order.finalPrice,
+          order.currencySymbol ?? fallbackCurrencySymbol,
+          order.minorUnitDecimals ?? fallbackMinorUnitDecimals,
+        )}
       </AppText>
     </View>
   );

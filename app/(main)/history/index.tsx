@@ -33,8 +33,9 @@ import {
 import { Stack } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useOrderHistory } from '@/hooks/useOrderHistory';
+import { useDriverProfile } from '@/hooks/useDriverProfile';
 import { useConnectionStore } from '@/stores/connection.store';
-import { formatCurrency, formatDistance, formatDuration, formatTime } from '@/lib/utils';
+import { formatDistance, formatDuration, formatMoney, formatTime } from '@/lib/utils';
 import { haptics } from '@/lib/haptics';
 import {
   icon as iconTokens,
@@ -59,6 +60,7 @@ export default function OrderHistoryScreen() {
   const [filter, setFilter] = useState<HistoryFilter>('all');
   const [openId, setOpenId] = useState<string | null>(null);
   const isNetworkOnline = useConnectionStore((s) => s.isNetworkOnline);
+  const { data: profile } = useDriverProfile();
 
   const {
     data,
@@ -74,6 +76,8 @@ export default function OrderHistoryScreen() {
 
   const items = useMemo(() => data?.pages.flatMap((p) => p.items) ?? [], [data]);
   const sections = useMemo(() => groupByDate(items), [items]);
+  const fallbackSymbol = items[0]?.currencySymbol ?? profile?.currencySymbol;
+  const fallbackDecimals = items[0]?.minorUnitDecimals ?? profile?.minorUnitDecimals;
 
   return (
     <Screen edges={['bottom']}>
@@ -153,7 +157,11 @@ export default function OrderHistoryScreen() {
                     смена, отработанная впустую. */}
                 {section.total > 0 ? (
                   <AppText variant="overline" tone="muted">
-                    {formatCurrency(section.total)}
+                    {formatMoney(
+                      section.total,
+                      section.items[0]?.currencySymbol ?? fallbackSymbol,
+                      section.items[0]?.minorUnitDecimals ?? fallbackDecimals,
+                    )}
                   </AppText>
                 ) : null}
               </View>
@@ -161,6 +169,8 @@ export default function OrderHistoryScreen() {
                 <HistoryCard
                   key={order.id}
                   order={order}
+                  fallbackSymbol={fallbackSymbol}
+                  fallbackDecimals={fallbackDecimals}
                   expanded={openId === order.id}
                   onToggle={() => {
                     haptics.tap();
@@ -211,10 +221,14 @@ export default function OrderHistoryScreen() {
 
 function HistoryCard({
   order,
+  fallbackSymbol,
+  fallbackDecimals,
   expanded,
   onToggle,
 }: {
   order: HistoryOrder;
+  fallbackSymbol?: string | null;
+  fallbackDecimals?: number | null;
   expanded: boolean;
   onToggle: () => void;
 }) {
@@ -222,6 +236,8 @@ function HistoryCard({
   const styles = useThemedStyles(createStyles);
   const canceled = order.status === 'canceled';
   const accent = canceled ? colors.danger : colors.success;
+  const sym = order.currencySymbol ?? fallbackSymbol;
+  const dec = order.minorUnitDecimals ?? fallbackDecimals;
 
   return (
     <Pressable
@@ -246,7 +262,7 @@ function HistoryCard({
               {formatTime(order.finishedAt)} · №{order.orderNumber}
             </AppText>
             <AppText variant="bodyStrong" style={{ color: canceled ? colors.textMuted : colors.textPrimary }}>
-              {canceled ? 'Отменён' : formatCurrency(order.price)}
+              {canceled ? 'Отменён' : formatMoney(order.price, sym, dec)}
             </AppText>
           </View>
 
@@ -306,14 +322,14 @@ function HistoryCard({
               {order.deduction != null ? (
                 <DetailRow
                   label="Удержала служба"
-                  value={formatCurrency(order.deduction)}
+                  value={formatMoney(order.deduction, sym, dec)}
                   tone="danger"
                 />
               ) : null}
               {order.deduction != null && order.price != null ? (
                 <DetailRow
                   label="Осталось вам"
-                  value={formatCurrency(order.price - order.deduction)}
+                  value={formatMoney(order.price - order.deduction, sym, dec)}
                   tone="success"
                 />
               ) : null}

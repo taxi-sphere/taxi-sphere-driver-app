@@ -39,6 +39,10 @@ export interface DriverProfile {
   lastLocationLat: number | null;
   lastLocationLng: number | null;
   lastSeenAt: string | null;
+  /** Код и метаданные валюты службы (сервер HQ-025+). */
+  currency?: string | null;
+  currencySymbol?: string | null;
+  minorUnitDecimals?: number | null;
 }
 
 /** Поля, которые водитель может обновить через PATCH /driver/profile */

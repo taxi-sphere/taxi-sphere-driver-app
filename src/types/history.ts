@@ -33,6 +33,9 @@ export interface HistoryOrder {
   cancelReason: string | null;
   serviceName: string | null;
   tariffName: string | null;
+  currency?: string | null;
+  currencySymbol?: string | null;
+  minorUnitDecimals?: number | null;
 }
 
 export interface HistoryPage {

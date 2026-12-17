@@ -12,7 +12,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { rideCostOf } from '@/lib/trip-receipt';
+import { formatMoney, rideCostOf } from '@/lib/trip-receipt';
 
 /** Как строка попадёт на экран: `formatCurrency` округляет к рублю. */
 const shown = (v: number) => Math.round(v);
@@ -55,5 +55,21 @@ describe('rideCostOf — вырожденные случаи', () => {
   it('NaN из разбора ответа не течёт в чек', () => {
     expect(rideCostOf(Number.NaN, 20)).toBe(0);
     expect(rideCostOf(100, Number.NaN)).toBe(100);
+  });
+});
+
+describe('rideCostOf и formatMoney для валют с дробными единицами (USD)', () => {
+  it('сходится до цента при minorUnitDecimals = 2', () => {
+    const total = 12.504;
+    const waiting = 1.254;
+    const ride = rideCostOf(total, waiting, 2);
+    expect(ride).toBe(11.25);
+    expect(formatMoney(ride, '$', 2)).toBe('11.25 $');
+    expect(formatMoney(waiting, '$', 2)).toBe('1.25 $');
+    expect(formatMoney(total, '$', 2)).toBe('12.50 $');
+  });
+
+  it('поддерживает KZT без дробных знаков', () => {
+    expect(formatMoney(rideCostOf(1500, 300, 0), '₸', 0)).toBe('1200 ₸');
   });
 });

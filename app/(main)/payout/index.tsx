@@ -21,7 +21,8 @@ import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, TextInput, View
 import { Stack, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { usePayoutData, useCreatePayout } from '@/hooks/usePayout';
-import { formatCurrency, formatDate } from '@/lib/utils';
+import { useDriverProfile } from '@/hooks/useDriverProfile';
+import { formatDate, formatMoney } from '@/lib/utils';
 import { haptics } from '@/lib/haptics';
 import {
   icon as iconTokens,
@@ -63,6 +64,9 @@ export default function PayoutScreen() {
   const styles = useThemedStyles(createStyles);
 
   const { data, isLoading, error, refetch } = usePayoutData();
+  const { data: profile } = useDriverProfile();
+  const currencySymbol = data?.currencySymbol ?? profile?.currencySymbol;
+  const minorUnitDecimals = data?.minorUnitDecimals ?? profile?.minorUnitDecimals;
   const isNetworkOnline = useConnectionStore((s) => s.isNetworkOnline);
   const create = useCreatePayout();
 
@@ -83,14 +87,21 @@ export default function PayoutScreen() {
   const commission = method ? Math.round(amount * (method.commission / 100) * 100) / 100 : 0;
   const net = Math.max(amount - commission, 0);
 
-  const problem = validate({ amount, balance, method, requisites });
+  const problem = validate({
+    amount,
+    balance,
+    method,
+    requisites,
+    currencySymbol,
+    minorUnitDecimals,
+  });
 
   const submit = async () => {
     if (!method || problem) return;
     haptics.tap();
     const ok = await confirm({
       title: 'Вывести деньги?',
-      message: `Списывается ${formatCurrency(amount)}, на руки ${formatCurrency(net)}.`,
+      message: `Списывается ${formatMoney(amount, currencySymbol, minorUnitDecimals)}, на руки ${formatMoney(net, currencySymbol, minorUnitDecimals)}.`,
       confirmLabel: 'Вывести',
     });
     if (!ok) return;
@@ -166,7 +177,7 @@ export default function PayoutScreen() {
               Доступно к выводу
             </AppText>
             <AppText variant="display" tone={balance > 0 ? 'success' : 'muted'}>
-              {formatCurrency(balance)}
+              {formatMoney(balance, currencySymbol, minorUnitDecimals)}
             </AppText>
           </Surface>
 
@@ -178,6 +189,8 @@ export default function PayoutScreen() {
               <MethodRow
                 key={m.id}
                 method={m}
+                currencySymbol={currencySymbol}
+                minorUnitDecimals={minorUnitDecimals}
                 selected={method?.id === m.id}
                 onSelect={() => {
                   haptics.tap();
@@ -214,7 +227,7 @@ export default function PayoutScreen() {
                 >
                   <View style={styles.quickChip}>
                     <AppText variant="label" weight="700" tone="brand">
-                      {formatCurrency(value)}
+                      {formatMoney(value, currencySymbol, minorUnitDecimals)}
                     </AppText>
                   </View>
                 </ScalePress>
@@ -239,13 +252,20 @@ export default function PayoutScreen() {
 
           {amount > 0 && method && (
             <Surface level={0} style={[styles.preview, { backgroundColor: colors.surfaceSunken }]}>
-              <PreviewRow label="Списывается" value={formatCurrency(amount)} />
+              <PreviewRow
+                label="Списывается"
+                value={formatMoney(amount, currencySymbol, minorUnitDecimals)}
+              />
               <PreviewRow
                 label={`Комиссия ${method.commission}%`}
-                value={`− ${formatCurrency(commission)}`}
+                value={`− ${formatMoney(commission, currencySymbol, minorUnitDecimals)}`}
               />
               <Divider />
-              <PreviewRow label="На руки" value={formatCurrency(net)} strong />
+              <PreviewRow
+                label="На руки"
+                value={formatMoney(net, currencySymbol, minorUnitDecimals)}
+                strong
+              />
             </Surface>
           )}
 
@@ -274,7 +294,12 @@ export default function PayoutScreen() {
                 Мои заявки
               </AppText>
               {data!.requests.map((request) => (
-                <RequestRow key={request.id} request={request} />
+                <RequestRow
+                  key={request.id}
+                  request={request}
+                  currencySymbol={currencySymbol}
+                  minorUnitDecimals={minorUnitDecimals}
+                />
               ))}
             </View>
           )}
@@ -290,14 +315,20 @@ function validate(params: {
   balance: number;
   method: PayoutMethod | null;
   requisites: string;
+  currencySymbol?: string | null;
+  minorUnitDecimals?: number | null;
 }): string | null {
-  const { amount, balance, method, requisites } = params;
+  const { amount, balance, method, requisites, currencySymbol, minorUnitDecimals } = params;
   if (!method) return 'Выберите способ вывода';
   if (amount <= 0) return 'Введите сумму';
-  if (amount > balance) return `На балансе только ${formatCurrency(balance)}`;
-  if (amount < method.minAmount) return `Минимальная сумма — ${formatCurrency(method.minAmount)}`;
+  if (amount > balance) {
+    return `На балансе только ${formatMoney(balance, currencySymbol, minorUnitDecimals)}`;
+  }
+  if (amount < method.minAmount) {
+    return `Минимальная сумма — ${formatMoney(method.minAmount, currencySymbol, minorUnitDecimals)}`;
+  }
   if (method.maxAmount > 0 && amount > method.maxAmount) {
-    return `Максимальная сумма — ${formatCurrency(method.maxAmount)}`;
+    return `Максимальная сумма — ${formatMoney(method.maxAmount, currencySymbol, minorUnitDecimals)}`;
   }
   if (requisites.trim().length < 4) return 'Укажите реквизиты';
   return null;
@@ -315,10 +346,14 @@ function quickAmounts(balance: number, method: PayoutMethod | null): number[] {
 
 function MethodRow({
   method,
+  currencySymbol,
+  minorUnitDecimals,
   selected,
   onSelect,
 }: {
   method: PayoutMethod;
+  currencySymbol?: string | null;
+  minorUnitDecimals?: number | null;
   selected: boolean;
   onSelect: () => void;
 }) {
@@ -342,7 +377,7 @@ function MethodRow({
         <View style={styles.flex}>
           <AppText variant="bodyStrong">{method.name}</AppText>
           <AppText variant="caption" tone="muted">
-            от {formatCurrency(method.minAmount)}
+            от {formatMoney(method.minAmount, currencySymbol, minorUnitDecimals)}
             {method.commission > 0 ? ` · комиссия ${method.commission}%` : ' · без комиссии'}
           </AppText>
         </View>
@@ -374,14 +409,24 @@ function PreviewRow({
   );
 }
 
-function RequestRow({ request }: { request: PayoutRequest }) {
+function RequestRow({
+  request,
+  currencySymbol,
+  minorUnitDecimals,
+}: {
+  request: PayoutRequest;
+  currencySymbol?: string | null;
+  minorUnitDecimals?: number | null;
+}) {
   const styles = useThemedStyles(createStyles);
   const view = STATUS_VIEW[request.status] ?? { label: request.status, tone: 'neutral' as const };
 
   return (
     <Surface level={1} style={styles.request}>
       <View style={styles.flex}>
-        <AppText variant="bodyStrong">{formatCurrency(request.netAmount)}</AppText>
+        <AppText variant="bodyStrong">
+          {formatMoney(request.netAmount, currencySymbol, minorUnitDecimals)}
+        </AppText>
         <AppText variant="caption" tone="muted">
           {request.payoutMethod.name} · {formatDate(request.createdAt)}
         </AppText>

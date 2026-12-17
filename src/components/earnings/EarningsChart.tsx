@@ -25,7 +25,7 @@ import Animated, {
   withDelay,
   withTiming,
 } from 'react-native-reanimated';
-import { formatCurrency } from '@/lib/utils';
+import { formatMoney } from '@/lib/utils';
 import { radius, spacing, useTheme, useThemedStyles, type Theme } from '@/lib/theme';
 import { motion } from '@/lib/design/tokens';
 import { timing } from '@/lib/design/motion';
@@ -35,6 +35,8 @@ import type { DailyEarnings } from '@/types/earnings';
 interface EarningsChartProps {
   data: DailyEarnings[];
   title?: string;
+  currencySymbol?: string | null;
+  minorUnitDecimals?: number | null;
 }
 
 const CHART_HEIGHT = 120;
@@ -49,7 +51,12 @@ const SCROLL_FROM_DAYS = 10;
 const SCROLLED_COLUMN_WIDTH = 34;
 const WEEKDAYS = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
 
-export function EarningsChart({ data, title }: EarningsChartProps) {
+export function EarningsChart({
+  data,
+  title,
+  currencySymbol,
+  minorUnitDecimals,
+}: EarningsChartProps) {
   const styles = useThemedStyles(createStyles);
 
   if (data.length === 0) return null;
@@ -64,7 +71,9 @@ export function EarningsChart({ data, title }: EarningsChartProps) {
         <AppText variant="overline" tone="muted">
           {title ?? 'По дням'}
         </AppText>
-        <AppText variant="bodyStrong">{formatCurrency(total)}</AppText>
+        <AppText variant="bodyStrong">
+          {formatMoney(total, currencySymbol, minorUnitDecimals)}
+        </AppText>
       </View>
 
       {(() => {

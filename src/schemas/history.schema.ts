@@ -33,6 +33,9 @@ export const historyOrderSchema = z.object({
   cancelReason: z.string().nullish().default(null),
   serviceName: z.string().nullish().default(null),
   tariffName: z.string().nullish().default(null),
+  currency: z.string().nullish().default(null),
+  currencySymbol: z.string().nullish().default(null),
+  minorUnitDecimals: z.number().int().min(0).max(4).nullish().default(null),
 });
 
 export const historyPageSchema = z.object({

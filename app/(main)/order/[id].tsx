@@ -28,10 +28,11 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getOrderDetails, getOrderEtaEstimate } from '@/api/orders.api';
+import { useDriverProfile } from '@/hooks/useDriverProfile';
 import { useOrderActions } from '@/hooks/useOrderActions';
 import { classifyActionError, describeAcceptFailure } from '@/lib/order-action-error';
 import { IncomingOrderModal } from '@/components/IncomingOrderModal';
-import { formatCurrency, formatDistance } from '@/lib/utils';
+import { formatDistance, formatMoney } from '@/lib/utils';
 import {
   icon as iconTokens,
   radius,
@@ -73,6 +74,7 @@ export default function OrderDetailScreen() {
   const notify = useNotify();
   const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
+  const { data: profile } = useDriverProfile();
 
   const {
     data: details,
@@ -180,6 +182,11 @@ export default function OrderDetailScreen() {
     );
   }
 
+  const currencySymbol = order.currencySymbol ?? profile?.currencySymbol ?? '₽';
+  const minorUnitDecimals = order.minorUnitDecimals ?? profile?.minorUnitDecimals ?? 0;
+  const displayPrice =
+    order.agreedPrice ?? order.finalPrice ?? order.clientOfferedPrice ?? order.estimatedPrice;
+
   const points: RoutePoint[] = [
     { kind: 'pickup', address: order.pickupAddress },
     ...(order.stops ?? []).map((stop) => ({ kind: 'stop' as const, address: stop.address })),
@@ -194,8 +201,19 @@ export default function OrderDetailScreen() {
             № {order.orderNumber}
           </AppText>
           <AppText variant="display" tone="success">
-            {formatCurrency(order.estimatedPrice)}
+            {formatMoney(displayPrice, currencySymbol, minorUnitDecimals)}
           </AppText>
+          {order.isBidding ? (
+            <View
+              testID="order-detail-agreed-badge"
+              style={[styles.agreedTag, { borderColor: colors.border }]}
+            >
+              <View style={styles.agreedDot} />
+              <AppText variant="caption" tone="secondary" weight="600">
+                Договорная цена
+              </AppText>
+            </View>
+          ) : null}
         </View>
 
         <Surface level={1}>
@@ -210,6 +228,16 @@ export default function OrderDetailScreen() {
         </Surface>
 
         <Surface level={1} padded={false} style={styles.details}>
+          {order.isBidding && order.tariffEstimatedPrice != null && (
+            <DetailRow
+              label="Ориентир тарифа"
+              value={formatMoney(
+                order.tariffEstimatedPrice,
+                currencySymbol,
+                minorUnitDecimals,
+              )}
+            />
+          )}
           {order.estimatedKm != null && (
             <DetailRow label="Расстояние маршрута" value={formatDistance(order.estimatedKm)} />
           )}
@@ -254,6 +282,15 @@ export default function OrderDetailScreen() {
               {order.scheduledAt ? 'Ваш предзаказ' : 'Ваш заказ'}
             </AppText>
           </View>
+        ) : order.isBidding && !details?.canAccept ? (
+          <Button
+            onPress={() => router.back()}
+            size="lg"
+            fullWidth
+            variant="secondary"
+          >
+            Откликнуться в ленте «Торги»
+          </Button>
         ) : (
           <>
             {details?.blockedMessage ? (
@@ -323,6 +360,22 @@ const createStyles = (t: Theme) =>
       paddingBottom: touch.primary + spacing.xxxl * 2,
     },
     header: { alignItems: 'center', gap: spacing.xs, paddingVertical: spacing.sm },
+    agreedTag: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs,
+      borderWidth: 1,
+      borderRadius: radius.sm,
+      paddingHorizontal: spacing.sm,
+      paddingVertical: 3,
+      marginTop: spacing.xs,
+    },
+    agreedDot: {
+      width: 6,
+      height: 6,
+      borderRadius: 3,
+      backgroundColor: '#16A34A',
+    },
     city: { marginBottom: spacing.sm },
     details: { paddingHorizontal: spacing.lg },
     detailRow: {

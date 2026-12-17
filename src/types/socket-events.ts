@@ -8,7 +8,7 @@
  * @updated: 2026-09-13 (1.5.59 — order:offer)
  */
 
-import type { OrderStatus } from './order';
+import type { BiddingOrder, CurrentOrder, OrderStatus } from './order';
 import type { OrderChatMessageDto } from './order-chat';
 
 /** Событие order:new — новый заказ в радиусе */
@@ -26,6 +26,9 @@ export interface OrderNewEvent {
   distanceToPickup?: number;
   paymentMethod?: string;
   comment?: string;
+  currency?: string;
+  currencySymbol?: string;
+  minorUnitDecimals?: number;
 }
 
 /**
@@ -48,6 +51,9 @@ export interface OrderOfferEvent {
   pickupAddress: string;
   estimatedPrice?: number;
   distanceToPickup?: number;
+  currency?: string;
+  currencySymbol?: string;
+  minorUnitDecimals?: number;
 }
 
 /** Событие order:status — изменение статуса заказа */
@@ -79,3 +85,64 @@ export interface OrderCanceledEvent {
 export type OrderMessageSocketPayload =
   | (OrderChatMessageDto & { messageId?: string; authorRole?: string })
   | { orderId: string; message: OrderChatMessageDto };
+
+/* -------------------------------------------------------------------------- */
+/*  События торгов / «Своя цена» (HQ-025, namespace /driver)                  */
+/* -------------------------------------------------------------------------- */
+
+/** Событие bidding:order_new — новый лот в эфире торгов. */
+export type BiddingOrderNewEvent =
+  | (Partial<BiddingOrder> & { id: string; serverTime?: string })
+  | { order: Partial<BiddingOrder> & { id: string }; serverTime?: string };
+
+/** Событие bidding:order_price_updated — клиент поднял цену во время поиска. */
+export interface BiddingOrderPriceUpdatedEvent {
+  orderId: string;
+  clientPrice?: number;
+  clientOfferedPrice?: number;
+  priceVersion: number;
+  biddingExpiresAt?: string | null;
+  serverTime?: string;
+}
+
+/** Событие bidding:order_closed — торги по заказу закрыты. */
+export interface BiddingOrderClosedEvent {
+  orderId: string;
+  reason?: 'assigned' | 'canceled' | 'expired' | string;
+  serverTime?: string;
+}
+
+/** Событие bidding:bid_accepted — клиент выбрал ставку этого водителя. */
+export interface BiddingBidAcceptedEvent {
+  orderId: string;
+  bidId: string;
+  agreedPrice: number;
+  order?: CurrentOrder;
+  currencySymbol?: string;
+  minorUnitDecimals?: number;
+  serverTime?: string;
+}
+
+/** Событие bidding:bid_rejected — ставка водителя отклонена (выбран другой / отмена). */
+export interface BiddingBidRejectedEvent {
+  orderId: string;
+  bidId: string;
+  reason?: 'another_bid_selected' | 'order_canceled' | string;
+  serverTime?: string;
+}
+
+/** Событие bidding:bid_expired — срок действия ставки истёк. */
+export interface BiddingBidExpiredEvent {
+  orderId: string;
+  bidId: string;
+  status?: 'expired' | 'canceled_driver_busy' | string;
+  serverTime?: string;
+}
+
+/** Событие bidding:bid_status — обновление статуса ставки (контракт 4.4). */
+export interface BiddingBidStatusEvent {
+  orderId: string;
+  bidId: string;
+  status: 'expired' | 'canceled_driver_busy' | string;
+  serverTime?: string;
+}

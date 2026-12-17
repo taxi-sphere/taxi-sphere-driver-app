@@ -28,6 +28,9 @@ export interface PayoutRequest {
 
 export interface PayoutData {
   balance: number;
+  currency?: string | null;
+  currencySymbol?: string | null;
+  minorUnitDecimals?: number | null;
   methods: PayoutMethod[];
   requests: PayoutRequest[];
 }

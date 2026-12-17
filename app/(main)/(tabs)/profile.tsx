@@ -24,7 +24,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { getProfile } from '@/api/driver.api';
 import { useLogout } from '@/hooks/useAuth';
 import { useDriverStatus } from '@/hooks/useDriverStatus';
-import { formatCurrency } from '@/lib/utils';
+import { formatMoney } from '@/lib/utils';
 import { useTheme, type ThemeColors } from '@/lib/theme';
 import { FadeIn, Gradient, OfflineState, ScalePress , useConfirm } from '@/components/ui';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -113,7 +113,13 @@ export default function ProfileScreen() {
                 намеренно, а не как прямоугольник бренд-цвета. */}
             <Gradient radius={radius.lg} style={styles.statsCard}>
               <View style={styles.statItem}>
-                <Text style={styles.statValueWhite}>{formatCurrency(profile.balance)}</Text>
+                <Text style={styles.statValueWhite}>
+                  {formatMoney(
+                    profile.balance,
+                    profile.currencySymbol,
+                    profile.minorUnitDecimals,
+                  )}
+                </Text>
                 <Text style={styles.statLabelWhite}>Баланс</Text>
               </View>
               <View style={styles.statDividerWhite} />

@@ -20,7 +20,7 @@
 
 import { Pressable, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { formatCurrency } from '@/lib/utils';
+import { formatMoney } from '@/lib/utils';
 import { icon as iconTokens, radius, spacing, touch, useTheme } from '@/lib/theme';
 import { AppText, Gradient } from '@/components/ui';
 import { haptics } from '@/lib/haptics';
@@ -32,6 +32,8 @@ interface BalanceCardProps {
   /** Сколько заработано за выбранный период — подпись под балансом. */
   periodEarnings?: number;
   periodLabel?: string;
+  currencySymbol?: string | null;
+  minorUnitDecimals?: number | null;
 }
 
 export function BalanceCard({
@@ -39,6 +41,8 @@ export function BalanceCard({
   onWithdraw,
   periodEarnings,
   periodLabel,
+  currencySymbol,
+  minorUnitDecimals,
 }: BalanceCardProps) {
   const { colors } = useTheme();
   const negative = balance < 0;
@@ -65,13 +69,13 @@ export function BalanceCard({
           </View>
 
           <AppText variant="display" style={styles.amount}>
-            {formatCurrency(balance)}
+            {formatMoney(balance, currencySymbol, minorUnitDecimals)}
           </AppText>
 
           {periodEarnings != null && (
             <AppText variant="label" style={styles.sub}>
               Заработано {periodLabel ? periodLabel.toLowerCase() : 'за период'}:{' '}
-              {formatCurrency(periodEarnings)}
+              {formatMoney(periodEarnings, currencySymbol, minorUnitDecimals)}
             </AppText>
           )}
         </View>

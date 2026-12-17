@@ -13,12 +13,74 @@
  * @updated: 2026-08-28 (v1.5.12)
  */
 
+export const DEFAULT_CURRENCY_SYMBOL = '₽';
+export const DEFAULT_MINOR_UNIT_DECIMALS = 0;
+
+const CURRENCY_DEFAULTS: Record<string, { symbol: string; decimals: number }> = {
+  RUB: { symbol: '₽', decimals: 0 },
+  KZT: { symbol: '₸', decimals: 0 },
+  UZS: { symbol: 'UZS', decimals: 0 },
+  USD: { symbol: '$', decimals: 2 },
+  EUR: { symbol: '€', decimals: 2 },
+  BYN: { symbol: 'Br', decimals: 2 },
+  KGS: { symbol: 'с', decimals: 2 },
+  BHD: { symbol: 'BD', decimals: 3 },
+  KWD: { symbol: 'KD', decimals: 3 },
+};
+
 /**
- * Форматировать сумму в рублях: «150 ₽»
+ * Разрешить метаданные валюты с безопасным fallback на RUB / ₽ для старых
+ * ответов сервера, где поля валюты ещё отсутствуют.
  */
-export function formatCurrency(amount: number | null | undefined): string {
-  if (amount == null) return '—';
-  return `${Math.round(amount)} ₽`;
+export function resolveCurrencyMeta(meta?: {
+  currency?: string | null;
+  currencySymbol?: string | null;
+  minorUnitDecimals?: number | null;
+}): { currency: string; currencySymbol: string; minorUnitDecimals: number } {
+  const code = (meta?.currency ?? 'RUB').trim().toUpperCase() || 'RUB';
+  const known = CURRENCY_DEFAULTS[code];
+  const currencySymbol =
+    meta?.currencySymbol?.trim() || known?.symbol || DEFAULT_CURRENCY_SYMBOL;
+  const rawDecimals = meta?.minorUnitDecimals;
+  const minorUnitDecimals =
+    typeof rawDecimals === 'number' && Number.isFinite(rawDecimals)
+      ? Math.max(0, Math.min(4, Math.floor(rawDecimals)))
+      : (known?.decimals ?? DEFAULT_MINOR_UNIT_DECIMALS);
+
+  return { currency: code, currencySymbol, minorUnitDecimals };
+}
+
+/**
+ * Форматировать денежную сумму в валюте заказа/службы: «150 ₽», «1500 ₸», «12.50 $».
+ * Для старых ответов сервера без поля валюты безопасно использует '₽' и 0 знаков.
+ */
+export function formatMoney(
+  amount: number | null | undefined,
+  currencySymbol?: string | null,
+  minorUnitDecimals?: number | null,
+): string {
+  if (amount == null || !Number.isFinite(amount)) return '—';
+  const decimals =
+    typeof minorUnitDecimals === 'number' && Number.isFinite(minorUnitDecimals)
+      ? Math.max(0, Math.min(4, Math.floor(minorUnitDecimals)))
+      : DEFAULT_MINOR_UNIT_DECIMALS;
+  const factor = 10 ** decimals;
+  const absRounded = Math.round((Math.abs(amount) + Number.EPSILON) * factor) / factor;
+  const safeValue = absRounded === 0 ? 0 : amount < 0 ? -absRounded : absRounded;
+  const formatted = decimals > 0 ? safeValue.toFixed(decimals) : String(safeValue);
+  const symbol = currencySymbol?.trim() || DEFAULT_CURRENCY_SYMBOL;
+  return `${formatted} ${symbol}`;
+}
+
+/**
+ * Форматировать сумму в валюте (совместимая обёртка над `formatMoney`).
+ */
+export function formatCurrency(
+  amount: number | null | undefined,
+  currencySymbol?: string | null,
+  minorUnitDecimals?: number | null,
+): string {
+  return formatMoney(amount, currencySymbol, minorUnitDecimals);
 }
 
 /**

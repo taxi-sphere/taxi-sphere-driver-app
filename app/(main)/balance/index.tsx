@@ -22,7 +22,8 @@ import { View, FlatList, Pressable, StyleSheet, RefreshControl, ActivityIndicato
 import { Stack } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useBalanceTransactions } from '@/hooks/useBalanceTransactions';
-import { formatCurrency } from '@/lib/utils';
+import { useDriverProfile } from '@/hooks/useDriverProfile';
+import { formatMoney } from '@/lib/utils';
 import { haptics } from '@/lib/haptics';
 import {
   icon as iconTokens,
@@ -98,6 +99,9 @@ export default function BalanceHistoryScreen() {
     () => data?.pages.flatMap((p) => p.items) ?? [],
     [data],
   );
+  const { data: profile } = useDriverProfile();
+  const currencySymbol = data?.pages[0]?.currencySymbol ?? profile?.currencySymbol;
+  const minorUnitDecimals = data?.pages[0]?.minorUnitDecimals ?? profile?.minorUnitDecimals;
   const currentBalance = data?.pages[0]?.currentBalance ?? 0;
 
   // Группируем транзакции по датам для заголовков («Сегодня», «Вчера», дата)
@@ -118,7 +122,7 @@ export default function BalanceHistoryScreen() {
           {currentBalance < 0 ? 'Задолженность' : 'Текущий баланс'}
         </AppText>
         <AppText variant="display" style={styles.balanceAmount}>
-          {formatCurrency(currentBalance)}
+          {formatMoney(currentBalance, currencySymbol, minorUnitDecimals)}
         </AppText>
       </Gradient>
 
@@ -180,7 +184,12 @@ export default function BalanceHistoryScreen() {
                 {section.title}
               </AppText>
               {section.items.map((tx) => (
-                <TransactionCard key={tx.id} tx={tx} />
+                <TransactionCard
+                  key={tx.id}
+                  tx={tx}
+                  currencySymbol={currencySymbol}
+                  minorUnitDecimals={minorUnitDecimals}
+                />
               ))}
             </View>
           )}
@@ -261,7 +270,15 @@ function formatDateGroup(iso: string): string {
 /*  Карточка транзакции                                                        */
 /* -------------------------------------------------------------------------- */
 
-function TransactionCard({ tx }: { tx: BalanceTransaction }) {
+function TransactionCard({
+  tx,
+  currencySymbol,
+  minorUnitDecimals,
+}: {
+  tx: BalanceTransaction;
+  currencySymbol?: string | null;
+  minorUnitDecimals?: number | null;
+}) {
   const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
   const icon = TYPE_ICONS[tx.type];
@@ -297,12 +314,12 @@ function TransactionCard({ tx }: { tx: BalanceTransaction }) {
           </AppText>
         ) : null}
         <AppText variant="caption" tone="muted" style={styles.cardMeta}>
-          {time} · Баланс: {formatCurrency(tx.balanceAfter)}
+          {time} · Баланс: {formatMoney(tx.balanceAfter, currencySymbol, minorUnitDecimals)}
         </AppText>
       </View>
       <AppText variant="subheading" tone={isIncome ? 'success' : 'danger'}>
         {isIncome ? '+' : ''}
-        {formatCurrency(tx.amount)}
+        {formatMoney(tx.amount, currencySymbol, minorUnitDecimals)}
       </AppText>
     </View>
   );

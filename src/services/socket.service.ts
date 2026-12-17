@@ -13,6 +13,13 @@ import { getSocketUrl } from '@/lib/constants';
 import { useConnectionStore } from '@/stores/connection.store';
 import { driverLogger } from '@/services/logger.service';
 import type {
+  BiddingBidAcceptedEvent,
+  BiddingBidExpiredEvent,
+  BiddingBidRejectedEvent,
+  BiddingBidStatusEvent,
+  BiddingOrderClosedEvent,
+  BiddingOrderNewEvent,
+  BiddingOrderPriceUpdatedEvent,
   OrderNewEvent,
   OrderOfferEvent,
   OrderStatusEvent,
@@ -247,6 +254,47 @@ class SocketService {
    */
   onOrderMessage(callback: EventCallback<OrderMessageSocketPayload>): () => void {
     return this.subscribe('order:message', callback);
+  }
+
+  /* ------------------------------------------------------------------------ */
+  /*  Подписки торгов (HQ-025)                                                */
+  /* ------------------------------------------------------------------------ */
+
+  /** Новый заказ появился в эфире торгов. */
+  onBiddingOrderNew(callback: EventCallback<BiddingOrderNewEvent>): () => void {
+    return this.subscribe('bidding:order_new', callback);
+  }
+
+  /** Клиент поднял цену по заказу в торгах. */
+  onBiddingOrderPriceUpdated(
+    callback: EventCallback<BiddingOrderPriceUpdatedEvent>,
+  ): () => void {
+    return this.subscribe('bidding:order_price_updated', callback);
+  }
+
+  /** Торги по заказу закрыты (назначен водитель, отмена, истёк срок). */
+  onBiddingOrderClosed(callback: EventCallback<BiddingOrderClosedEvent>): () => void {
+    return this.subscribe('bidding:order_closed', callback);
+  }
+
+  /** Клиент выбрал ставку этого водителя. */
+  onBiddingBidAccepted(callback: EventCallback<BiddingBidAcceptedEvent>): () => void {
+    return this.subscribe('bidding:bid_accepted', callback);
+  }
+
+  /** Ставка водителя отклонена. */
+  onBiddingBidRejected(callback: EventCallback<BiddingBidRejectedEvent>): () => void {
+    return this.subscribe('bidding:bid_rejected', callback);
+  }
+
+  /** Срок действия ставки водителя истёк. */
+  onBiddingBidExpired(callback: EventCallback<BiddingBidExpiredEvent>): () => void {
+    return this.subscribe('bidding:bid_expired', callback);
+  }
+
+  /** Изменился статус ставки водителя (expired / canceled_driver_busy). */
+  onBiddingBidStatus(callback: EventCallback<BiddingBidStatusEvent>): () => void {
+    return this.subscribe('bidding:bid_status', callback);
   }
 
   /**

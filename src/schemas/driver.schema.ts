@@ -39,4 +39,7 @@ export const driverProfileSchema = z.object({
   lastLocationLat: z.number().nullable(),
   lastLocationLng: z.number().nullable(),
   lastSeenAt: z.string().nullable(),
+  currency: z.string().nullish().default(null),
+  currencySymbol: z.string().nullish().default(null),
+  minorUnitDecimals: z.number().int().min(0).max(4).nullish().default(null),
 });

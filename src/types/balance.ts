@@ -31,6 +31,9 @@ export interface BalanceTransaction {
 
 export interface BalanceTransactionsResponse {
   currentBalance: number;
+  currency?: string | null;
+  currencySymbol?: string | null;
+  minorUnitDecimals?: number | null;
   items: BalanceTransaction[];
   hasMore: boolean;
   nextCursor: string | null;
@@ -42,6 +45,9 @@ export interface BalanceChangedEvent {
   type: BalanceTransactionType;
   amount: number;
   balanceAfter: number;
+  currency?: string | null;
+  currencySymbol?: string | null;
+  minorUnitDecimals?: number | null;
   description: string | null;
   orderId: string | null;
   orderNumber: number | null;

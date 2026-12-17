@@ -72,6 +72,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useQueryClient } from '@tanstack/react-query';
 import { useActiveOrders, activeOrdersQueryKey } from '@/hooks/useCurrentOrder';
 import { useAvailableOrders } from '@/hooks/useAvailableOrders';
+import { useDriverProfile } from '@/hooks/useDriverProfile';
 import { arriveStop, rateClient, releaseOrder, setWaiting } from '@/api/orders.api';
 import { nextPendingStop, stopActionLabel } from '@/lib/order-stop-progress';
 import { pickupEtaState } from '@/lib/pickup-eta';
@@ -90,9 +91,9 @@ import { useSettingsStore } from '@/stores/settings.store';
 import { driverLogger } from '@/services/logger.service';
 import { haptics } from '@/lib/haptics';
 import {
-  formatCurrency,
   formatDistance,
   formatDuration,
+  formatMoney,
   formatTime,
   shortenStreetType,
   splitAddressEntrance,
@@ -243,6 +244,7 @@ const ACTION_BY_STATUS: Partial<
 export default function CurrentOrderScreen() {
   const router = useRouter();
   const { data: orders, isLoading, error, refetch, dataUpdatedAt } = useActiveOrders();
+  const { data: profile } = useDriverProfile();
   const isNetworkOnline = useConnectionStore((s) => s.isNetworkOnline);
 
   /**
@@ -332,7 +334,13 @@ export default function CurrentOrderScreen() {
    * заказа в ответе сервера уже нет, он исчезает из списка активных в тот
    * же момент.
    */
-  const [completed, setCompleted] = useState<{ price: number | null; rateOrderId: string | null } | null>(null);
+  const [completed, setCompleted] = useState<{
+    price: number | null;
+    rateOrderId: string | null;
+    isBidding?: boolean;
+    currencySymbol?: string | null;
+    minorUnitDecimals?: number | null;
+  } | null>(null);
   /** Идёт отметка промежуточной точки — блокирует главную кнопку. */
   const [markingStop, setMarkingStop] = useState(false);
   /** Идёт переключение ожидания. */
@@ -554,12 +562,23 @@ export default function CurrentOrderScreen() {
       } else if (order.status === 'driver_arrived') {
         void runStage('start', order.id);
       } else if (order.status === 'in_progress') {
-        const price = order.estimatedPrice;
+        const price = order.agreedPrice ?? order.finalPrice ?? order.estimatedPrice;
         // Последние метры досылаются перед завершением внутри `useStageAction`.
-        // Сумму берём из ответа сервера: финальная цена может отличаться от
-        // расчётной (наценки, правки диспетчера).
+        // При договорной цене торга (isBidding) итогом остаётся agreedPrice.
         void runStage('complete', order.id, (res) =>
-          setCompleted({ price: res.finalPrice ?? price, rateOrderId: res.canRateClient ? res.orderId : null }),
+          setCompleted({
+            price: order.isBidding
+              ? (order.agreedPrice ?? res.agreedPrice ?? res.finalPrice ?? price)
+              : (res.finalPrice ?? price),
+            rateOrderId: res.canRateClient ? res.orderId : null,
+            isBidding: order.isBidding,
+            currencySymbol:
+              res.currencySymbol ?? order.currencySymbol ?? profile?.currencySymbol,
+            minorUnitDecimals:
+              res.minorUnitDecimals ??
+              order.minorUnitDecimals ??
+              profile?.minorUnitDecimals,
+          }),
         );
       }
     };
@@ -572,7 +591,7 @@ export default function CurrentOrderScreen() {
     }).then((ok) => {
       if (ok) run();
     });
-  }, [order, stageBusy, runStage, confirm, handleStopReached]);
+  }, [order, stageBusy, runStage, confirm, handleStopReached, profile]);
 
   /**
    * Смена адреса в поездке (1.5.61): клиент назвал другую точку.
@@ -646,11 +665,17 @@ export default function CurrentOrderScreen() {
   const askWhomToCall = useCallback(async () => {
     if (!order) return;
     const dispatcherPhone = order.dispatcherPhone;
+    const clientPhone = order.clientPhone;
 
     const choice = await askDialog({
       title: 'Кому позвонить?',
       actions: [
-        { label: 'Клиенту', icon: 'person-outline' },
+        {
+          label: 'Клиенту',
+          icon: 'person-outline',
+          disabled: !clientPhone,
+          hint: 'Телефон скрыт настройками заказа — используйте чат',
+        },
         {
           label: 'Диспетчеру',
           icon: 'headset-outline',
@@ -661,7 +686,7 @@ export default function CurrentOrderScreen() {
       ],
     });
 
-    if (choice === 0) call(order.clientPhone);
+    if (choice === 0 && clientPhone) call(clientPhone);
     else if (choice === 1 && dispatcherPhone) call(dispatcherPhone);
   }, [askDialog, order]);
 
@@ -707,6 +732,9 @@ export default function CurrentOrderScreen() {
       <Screen style={styles.centered}>
         <CompletedCard
           price={completed.price}
+          isBidding={completed.isBidding}
+          currencySymbol={completed.currencySymbol}
+          minorUnitDecimals={completed.minorUnitDecimals}
           rateOrderId={completed.rateOrderId}
           onDone={handleCompletedDone}
           nextOrderNumber={ordersRef.current?.[0]?.orderNumber ?? null}
@@ -752,48 +780,33 @@ export default function CurrentOrderScreen() {
   const addressVariant = lineChars > LONG_ADDRESS_CHARS ? 'heading' : 'title';
   const action = ACTION_BY_STATUS[order.status];
 
+  const currencySymbol = order.currencySymbol ?? profile?.currencySymbol ?? '₽';
+  const minorUnitDecimals = order.minorUnitDecimals ?? profile?.minorUnitDecimals ?? 0;
+  const displayPrice = order.agreedPrice ?? order.finalPrice ?? order.estimatedPrice;
+
   /**
    * Счётчик показываем только пока есть что считать.
    *
-   * На подаче он тоже идёт (там уже тикает ожидание), но показывать деньги
-   * до посадки клиента незачем: водителю в этот момент нужен адрес, а не
-   * сумма.
+   * При заказе из торгов (`isBidding = true`) итоговая сумма фиксирована
+   * договорённостью (`agreedPrice`), и таксометр по пути её не пересчитывает.
    */
   const meter =
-    order.status === 'in_progress' && order.meter ? order.meter : null;
+    order.status === 'in_progress' && order.meter && !order.isBidding ? order.meter : null;
 
-  /**
-   * Сколько из итога приходится на саму поездку — всё, что не ожидание.
-   *
-   * Правило вынесено в `@/lib/trip-receipt`: там оно под тестами, потому что
-   * держит СХОДИМОСТЬ чека, а она не выводится из типов и не падает при
-   * нарушении — строки просто перестают давать итог на глазах у клиента.
-   *
-   * Правила «деньги считает сервер» это не нарушает: обе величины пришли ОТ
-   * НЕГО, здесь только раскладка уже посчитанного.
-   */
-  const rideCost = meter ? rideCostOf(meter.total, meter.waitingCost) : 0;
+  const rideCost = meter ? rideCostOf(meter.total, meter.waitingCost, minorUnitDecimals) : 0;
 
   /**
    * Счётчик для ШАПКИ — начиная с подачи, а не с посадки.
-   *
-   * На подаче уже идёт платное ожидание, и именно там водителю нужен ответ
-   * на «сколько ещё бесплатно». Развёрнутая карточка ниже остаётся про
-   * поездку: до посадки в ней нечего расшифровывать, кроме ожидания.
    */
   const headerMeter =
-    (order.status === 'driver_arrived' || order.status === 'in_progress') && order.meter
+    !order.isBidding &&
+    (order.status === 'driver_arrived' || order.status === 'in_progress') &&
+    order.meter
       ? order.meter
       : null;
 
   /**
    * Обратный отсчёт до времени подачи, которое водитель назвал сам.
-   *
-   * ТОЛЬКО НА ПОДАЧЕ. После «Я на месте» обещание исполнено — дальше
-   * считать нечего, а чип занимал бы место, нужное счётчику поездки.
-   *
-   * `nowMs` тикает раз в секунду для ожидания — отсчёт живёт на нём же,
-   * второй таймер здесь был бы лишним.
    */
   const pickupEta =
     order.status === 'assigned'
@@ -812,6 +825,8 @@ export default function CurrentOrderScreen() {
         freeSec: headerMeter.waitingFreeSec,
         perMinute: headerMeter.waitingPerMinute,
         cost: headerMeter.waitingCost,
+        currencySymbol,
+        minorUnitDecimals,
       })
     : null;
 
@@ -1010,7 +1025,16 @@ export default function CurrentOrderScreen() {
               Итого
             </AppText>
             <AppText style={styles.meterBadgeValue}>
-              {formatCurrency(headerMeter.total)}
+              {formatMoney(headerMeter.total, currencySymbol, minorUnitDecimals)}
+            </AppText>
+          </Surface>
+        ) : order.isBidding && displayPrice != null ? (
+          <Surface level={2} padded={false} radius={radius.pill} style={styles.floatingChip}>
+            <AppText variant="overline" tone="muted">
+              Фикс
+            </AppText>
+            <AppText style={styles.meterBadgeValue}>
+              {formatMoney(displayPrice, currencySymbol, minorUnitDecimals)}
             </AppText>
           </Surface>
         ) : null}
@@ -1301,7 +1325,8 @@ export default function CurrentOrderScreen() {
                */}
               {order.estimatedPrice != null && (
                 <AppText variant="caption" tone="muted">
-                  Предварительно называли {formatCurrency(order.estimatedPrice)}
+                  Предварительно называли{' '}
+                  {formatMoney(order.estimatedPrice, currencySymbol, minorUnitDecimals)}
                 </AppText>
               )}
 
@@ -1322,7 +1347,7 @@ export default function CurrentOrderScreen() {
                   label={`Поездка · ${formatDistance(meter.distanceM / 1000)} · ${formatDuration(
                     Math.round(meter.movingSec / 60),
                   )}`}
-                  value={formatCurrency(rideCost)}
+                  value={formatMoney(rideCost, currencySymbol, minorUnitDecimals)}
                 />
 
                 {/**
@@ -1372,15 +1397,25 @@ export default function CurrentOrderScreen() {
                           )}`
                         : `Ожидание ${formatWaitClock(meter.waitingSec)} · всё бесплатное`
                     }
-                    value={formatCurrency(meter.waitingCost)}
+                    value={formatMoney(meter.waitingCost, currencySymbol, minorUnitDecimals)}
                   />
                 )}
 
                 {/* Условия из тарифа. Их водитель не знает наизусть, а
                     объясняться с клиентом ему. */}
-                {waitingTermsText(meter.waitingFreeSec, meter.waitingPerMinute) ? (
+                {waitingTermsText(
+                  meter.waitingFreeSec,
+                  meter.waitingPerMinute,
+                  currencySymbol,
+                  minorUnitDecimals,
+                ) ? (
                   <AppText variant="caption" tone="muted">
-                    {waitingTermsText(meter.waitingFreeSec, meter.waitingPerMinute)}
+                    {waitingTermsText(
+                      meter.waitingFreeSec,
+                      meter.waitingPerMinute,
+                      currencySymbol,
+                      minorUnitDecimals,
+                    )}
                   </AppText>
                 ) : null}
 
@@ -1388,7 +1423,7 @@ export default function CurrentOrderScreen() {
 
                 <FareRow
                   label="Итого"
-                  value={formatCurrency(meter.total)}
+                  value={formatMoney(meter.total, currencySymbol, minorUnitDecimals)}
                   strong
                 />
               </Surface>
@@ -1431,7 +1466,45 @@ export default function CurrentOrderScreen() {
               {/* Номер: с 1.5.31 его нет на чипе над картой, а назвать заказ
                   диспетчеру по телефону чем-то надо. */}
               <DetailRow label="Заказ" value={`№ ${order.orderNumber}`} />
-              <DetailRow label="Стоимость" value={formatCurrency(order.estimatedPrice)} strong />
+              <DetailRow label="Заказ" value={`№ ${order.orderNumber}`} />
+              <View
+                style={[
+                  styles.detailRow,
+                  { borderBottomColor: colors.border },
+                ]}
+              >
+                <View style={styles.priceLabelCol}>
+                  <AppText variant="body" tone="muted">
+                    Стоимость
+                  </AppText>
+                  {order.isBidding ? (
+                    <View
+                      testID="current-order-agreed-badge"
+                      style={[styles.agreedTag, { borderColor: colors.border }]}
+                    >
+                      <View style={styles.agreedDot} />
+                      <AppText variant="caption" tone="secondary" weight="600">
+                        Договорная цена
+                      </AppText>
+                    </View>
+                  ) : null}
+                </View>
+                <AppText variant="subheading">
+                  {formatMoney(displayPrice, currencySymbol, minorUnitDecimals)}
+                </AppText>
+              </View>
+              {order.isBidding &&
+                order.tariffEstimatedPrice != null &&
+                order.tariffEstimatedPrice !== displayPrice && (
+                  <DetailRow
+                    label="Ориентир тарифа"
+                    value={formatMoney(
+                      order.tariffEstimatedPrice,
+                      currencySymbol,
+                      minorUnitDecimals,
+                    )}
+                  />
+                )}
               {order.estimatedKm != null && (
                 <DetailRow label="Расстояние" value={formatDistance(order.estimatedKm)} />
               )}
@@ -1858,11 +1931,17 @@ function DetailRow({
  */
 function CompletedCard({
   price,
+  isBidding = false,
+  currencySymbol,
+  minorUnitDecimals,
   rateOrderId,
   onDone,
   nextOrderNumber,
 }: {
   price: number | null;
+  isBidding?: boolean;
+  currencySymbol?: string | null;
+  minorUnitDecimals?: number | null;
   /** Заказ, клиента которого можно оценить; `null` — оценка выключена директором. */
   rateOrderId: string | null;
   onDone: () => void;
@@ -1887,8 +1966,16 @@ function CompletedCard({
         Заказ завершён
       </AppText>
       <AppText variant="display" tone="success" center style={styles.completedPrice}>
-        {formatCurrency(price)}
+        {formatMoney(price, currencySymbol, minorUnitDecimals)}
       </AppText>
+      {isBidding ? (
+        <View style={[styles.agreedTag, { borderColor: colors.border }]}>
+          <View style={styles.agreedDot} />
+          <AppText variant="caption" tone="secondary" weight="600">
+            Договорная цена
+          </AppText>
+        </View>
+      ) : null}
 
       {nextOrderNumber != null ? (
         <AppText variant="label" tone="muted" center>
@@ -2136,6 +2223,23 @@ const createStyles = (t: Theme) =>
     section: { gap: spacing.sm },
     route: { marginTop: spacing.xs },
     details: { gap: 0 },
+    priceLabelCol: { gap: spacing.xs, flex: 1, paddingRight: spacing.md },
+    agreedTag: {
+      alignSelf: 'flex-start',
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs,
+      borderWidth: 1,
+      borderRadius: radius.sm,
+      paddingHorizontal: spacing.sm,
+      paddingVertical: 3,
+    },
+    agreedDot: {
+      width: 6,
+      height: 6,
+      borderRadius: 3,
+      backgroundColor: '#16A34A',
+    },
     detailRow: {
       flexDirection: 'row',
       justifyContent: 'space-between',

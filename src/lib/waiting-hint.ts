@@ -24,9 +24,11 @@
  *   телефоне подставной, и посчитанное тут разошлось бы со списанием.
  *   Модуль только выбирает, ЧТО сказать, и форматирует.
  *
- * @dependencies: нет (чистые функции)
+ * @dependencies: ./utils (чистые функции)
  * @created: 2026-09-09 (1.5.47)
  */
+
+import { formatMoney } from './utils';
 
 /** Состояние ожидания, как его присылает сервер. */
 export interface WaitingState {
@@ -38,8 +40,12 @@ export interface WaitingState {
   freeSec: number;
   /** Цена минуты платного ожидания. */
   perMinute: number;
-  /** Сколько уже начислено за ожидание, рубли. */
+  /** Сколько уже начислено за ожидание. */
   cost: number;
+  /** Символ валюты (по умолчанию '₽'). */
+  currencySymbol?: string | null;
+  /** Знаков после запятой (по умолчанию 0). */
+  minorUnitDecimals?: number | null;
 }
 
 /** Короткая подсказка для плашки над картой: текст и признак «уже платно». */
@@ -56,9 +62,13 @@ export function formatWaitClock(totalSec: number): string {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
-/** Рубли без копеек: на кнопке и в шапке дробная часть только мешает. */
-function money(value: number): string {
-  return `${Math.round(value)} ₽`;
+/** Валютное значение ожидания по метаданным валюты (с безопасным дефолтом '₽'). */
+function money(
+  value: number,
+  currencySymbol?: string | null,
+  minorUnitDecimals?: number | null,
+): string {
+  return formatMoney(value, currencySymbol, minorUnitDecimals);
 }
 
 /**
@@ -109,7 +119,10 @@ export function waitingHint(state: WaitingState): WaitingHint | null {
   }
 
   // Бесплатное кончилось: рядом со временем встают деньги.
-  return { text: `${clock} · ${money(state.cost)}`, paid: true };
+  return {
+    text: `${clock} · ${money(state.cost, state.currencySymbol, state.minorUnitDecimals)}`,
+    paid: true,
+  };
 }
 
 /**
@@ -140,10 +153,15 @@ export function liveWaitingSec(
  *
  * `null` — в тарифе ожидание не тарифицируется, и обещать нечего.
  */
-export function waitingTermsText(freeSec: number, perMinute: number): string | null {
+export function waitingTermsText(
+  freeSec: number,
+  perMinute: number,
+  currencySymbol?: string | null,
+  minorUnitDecimals?: number | null,
+): string | null {
   if (perMinute <= 0) return null;
   const freeMin = Math.round(Math.max(0, freeSec) / 60);
-  const rate = `${Math.round(perMinute)} ₽/мин`;
+  const rate = `${formatMoney(perMinute, currencySymbol, minorUnitDecimals)}/мин`;
   if (freeMin <= 0) return `Ожидание платное с первой минуты · ${rate}`;
   return `Бесплатно ${freeMin} мин, дальше ${rate}`;
 }

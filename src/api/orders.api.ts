@@ -7,25 +7,32 @@
  * @updated: 2026-09-13 (1.5.61 — changeOrderAddress, смена адреса в поездке)
  */
 
-import { apiGet, apiPost } from './client';
+import { apiDelete, apiGet, apiPost } from './client';
 import type { RoutePointRef } from '@/lib/route-edit';
 import type { AddressSuggestion } from '@/types/address';
 import {
   activeOrdersResponseSchema,
   orderDetailsResponseSchema,
   availableOrdersResponseSchema,
+  biddingOrdersResponseSchema,
   currentOrderResponseSchema,
+  placeBidResponseSchema,
   scheduledOrdersResponseSchema,
+  withdrawBidResponseSchema,
 } from '@/schemas/order.schema';
 import { driverLogger } from '@/services/logger.service';
 import { humanApiError } from '@/lib/utils';
 import type {
   AvailableOrder,
   AvailableOrdersResponse,
+  BiddingOrdersResponse,
   CurrentOrder,
+  OrderBidType,
   OrderDetails,
   AcceptOrderResponse,
   CompleteOrderResponse,
+  PlaceBidResponse,
+  WithdrawBidResponse,
 } from '@/types/order';
 
 /** Получить доступные заказы в радиусе */
@@ -395,4 +402,127 @@ export async function completeOrder(
     `driver/orders/${orderId}/complete`,
     finalPrice != null ? { finalPrice } : undefined,
   );
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Торги / Своя цена (HQ-025)                                                 */
+/* -------------------------------------------------------------------------- */
+
+/** Параметры отправки или обновления ставки водителя. */
+export interface PlaceOrUpdateBidInput {
+  proposedPrice?: number;
+  price?: number;
+  bidType?: OrderBidType;
+  etaMin?: number;
+  expectedPriceVersion?: number;
+  lat?: number;
+  lng?: number;
+  idempotencyKey?: string;
+}
+
+/**
+ * Получить открытые заказы в режиме торгов в радиусе водителя
+ * (`GET /api/v1/driver/orders/bidding`).
+ */
+export async function getBiddingOrders(params?: {
+  lat?: number;
+  lng?: number;
+}): Promise<BiddingOrdersResponse> {
+  const searchParams: Record<string, string> = {};
+  if (params?.lat != null && Number.isFinite(params.lat)) {
+    searchParams.lat = String(params.lat);
+  }
+  if (params?.lng != null && Number.isFinite(params.lng)) {
+    searchParams.lng = String(params.lng);
+  }
+
+  const res = await apiGet('driver/orders/bidding', {
+    searchParams: Object.keys(searchParams).length > 0 ? searchParams : undefined,
+  });
+  const parsed = biddingOrdersResponseSchema.safeParse(res);
+  if (!parsed.success) {
+    driverLogger.error('Schema validation failed: bidding orders', {
+      stack: String(parsed.error?.message ?? parsed.error),
+      screen: 'orders.api',
+      action: 'parse_bidding_orders',
+      extra: { issues: parsed.error?.issues },
+    });
+    return {
+      serverTime: new Date().toISOString(),
+      activeBidsCount: 0,
+      maxActiveBidsPerDriver: 3,
+      orders: [],
+    };
+  }
+  return parsed.data;
+}
+
+/**
+ * Поставить или обновить ставку водителя по заказу в торгах
+ * (`POST /api/v1/driver/orders/:id/bids`).
+ */
+export async function placeOrUpdateBid(
+  orderId: string,
+  input: PlaceOrUpdateBidInput,
+): Promise<PlaceBidResponse> {
+  const resolvedPrice = input.proposedPrice ?? input.price;
+  const body: Record<string, unknown> = {
+    bidType: input.bidType ?? 'counter_offer',
+  };
+  if (resolvedPrice !== undefined) {
+    if (!Number.isFinite(resolvedPrice) || resolvedPrice <= 0) {
+      throw new Error('Укажите корректную сумму ставки');
+    }
+    body.price = resolvedPrice;
+  }
+  if (input.etaMin !== undefined && Number.isFinite(input.etaMin)) {
+    body.etaMin = Math.max(0, Math.round(input.etaMin));
+  }
+  if (input.expectedPriceVersion !== undefined) {
+    body.expectedPriceVersion = input.expectedPriceVersion;
+  }
+  if (input.lat !== undefined && Number.isFinite(input.lat)) {
+    body.lat = input.lat;
+  }
+  if (input.lng !== undefined && Number.isFinite(input.lng)) {
+    body.lng = input.lng;
+  }
+  if (input.idempotencyKey !== undefined) {
+    body.idempotencyKey = input.idempotencyKey;
+  }
+
+  const res = await apiPost(`driver/orders/${orderId}/bids`, body);
+  const parsed = placeBidResponseSchema.safeParse(res);
+  if (!parsed.success) {
+    driverLogger.error('Schema validation failed: place bid', {
+      stack: String(parsed.error?.message ?? parsed.error),
+      screen: 'orders.api',
+      action: 'parse_place_bid',
+      extra: { issues: parsed.error?.issues, orderId },
+    });
+    throw new Error('Не удалось прочитать ответ сервера');
+  }
+  return parsed.data;
+}
+
+/**
+ * Отозвать активную ставку водителя
+ * (`DELETE /api/v1/driver/orders/:id/bids/:bidId`).
+ */
+export async function withdrawBid(
+  orderId: string,
+  bidId: string,
+): Promise<WithdrawBidResponse> {
+  const res = await apiDelete(`driver/orders/${orderId}/bids/${bidId}`);
+  const parsed = withdrawBidResponseSchema.safeParse(res);
+  if (!parsed.success) {
+    driverLogger.error('Schema validation failed: withdraw bid', {
+      stack: String(parsed.error?.message ?? parsed.error),
+      screen: 'orders.api',
+      action: 'parse_withdraw_bid',
+      extra: { issues: parsed.error?.issues, orderId, bidId },
+    });
+    throw new Error('Не удалось прочитать ответ сервера');
+  }
+  return parsed.data;
 }

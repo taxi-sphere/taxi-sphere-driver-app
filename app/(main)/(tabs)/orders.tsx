@@ -28,16 +28,21 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useAvailableOrders } from '@/hooks/useAvailableOrders';
+import { useBiddingActions, useBiddingOrders } from '@/hooks/useBiddingOrders';
+import { useDriverProfile } from '@/hooks/useDriverProfile';
 import { activeOrdersQueryKey } from '@/hooks/useCurrentOrder';
 import { useOrderActions } from '@/hooks/useOrderActions';
 import { useShiftToggle } from '@/hooks/useShiftToggle';
+import { useBiddingStore } from '@/stores/bidding.store';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useOfferStore } from '@/stores/offer.store';
+import { describeBiddingError } from '@/lib/bidding';
 import { isOrderCurrent } from '@/lib/preorder-timing';
 import { classifyActionError, describeAcceptFailure } from '@/lib/order-action-error';
 import { socketService } from '@/services/socket.service';
 import { getOrderEtaEstimate } from '@/api/orders.api';
 import { IncomingOrderModal } from '@/components/IncomingOrderModal';
+import { BiddingOrderCard, type PlaceBidRequest } from '@/components/order/BiddingOrderCard';
 import { OrderCard } from '@/components/order/OrderCard';
 import {
   AppText,
@@ -45,6 +50,7 @@ import {
   EmptyState,
   OrderCardSkeleton,
   Screen,
+  Segmented,
   StaggerItem,
   Surface,
   useNotify,
@@ -59,10 +65,17 @@ import {
   useThemedStyles,
   type Theme,
 } from '@/lib/theme';
-import type { AvailableOrder, CurrentOrder } from '@/types/order';
+import type { AvailableOrder, BiddingOrder, CurrentOrder } from '@/types/order';
+
+/** Верхний переключатель ленты: весь список или только торги. */
+type FeedTab = 'all' | 'bidding';
 
 /** Род заказов в списке: все, только на сейчас, только предзаказы. */
 type OrderKind = 'all' | 'now' | 'scheduled';
+
+type FeedItem =
+  | { kind: 'bidding'; order: BiddingOrder }
+  | { kind: 'regular'; order: AvailableOrder };
 
 const ACCEPT_TIMER_SEC = 30;
 const DEFAULT_ETA_MIN = 5;
@@ -82,10 +95,32 @@ export default function OrdersScreen() {
 
   const { data: orders, isLoading, refetch, meta, error, isOffline, isDriverOffline } =
     useAvailableOrders();
+  const {
+    orders: biddingOrders,
+    activeBidsCount,
+    maxActiveBidsPerDriver,
+    isLoading: biddingLoading,
+    error: biddingError,
+    refetch: refetchBidding,
+  } = useBiddingOrders();
+  const { placeBid, withdrawBid } = useBiddingActions();
+  const { data: profile } = useDriverProfile();
+  const clockOffsetMs = useBiddingStore((s) => s.clockOffsetMs);
+  const priceFlashes = useBiddingStore((s) => s.priceFlashes);
+  const notice = useBiddingStore((s) => s.notice);
+  const dismissNotice = useBiddingStore((s) => s.dismissNotice);
+
   const { accept } = useOrderActions();
   const shift = useShiftToggle();
   const socketStatus = useConnectionStore((s) => s.socketStatus);
   const isDisconnected = socketStatus !== 'connected';
+
+  const [feedTab, setFeedTab] = useState<FeedTab>('all');
+  const [pendingBidState, setPendingBidState] = useState<{
+    orderId: string;
+    action: 'accept' | 'counter' | 'withdraw';
+  } | null>(null);
+  const [cardErrors, setCardErrors] = useState<Record<string, string>>({});
 
   // Таймер авто-переподключения
   const [retryCountdown, setRetryCountdown] = useState(RETRY_INTERVAL);
@@ -233,6 +268,24 @@ export default function OrdersScreen() {
     return () => clearInterval(timer);
   }, []);
 
+  // Единый 1-секундный таймер для всех карточек торгов (только пока есть активные лоты).
+  const hasBiddingTimers = biddingOrders.length > 0;
+  const [biddingNowMs, setBiddingNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    if (!hasBiddingTimers) return;
+    setBiddingNowMs(Date.now());
+    const timer = setInterval(() => setBiddingNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [hasBiddingTimers]);
+
+  // Авто-скрытие неблокирующего уведомления по торгам.
+  useEffect(() => {
+    if (!notice) return;
+    const id = notice.id;
+    const timer = setTimeout(() => dismissNotice(id), 4500);
+    return () => clearTimeout(timer);
+  }, [notice, dismissNotice]);
+
   /**
    * Текущий ли заказ (1.5.60). Раньше «Сейчас» значило «нет времени
    * подачи», и предзаказ на 14:00 висел в «Предзаказах» даже в 14:10, хотя
@@ -244,15 +297,35 @@ export default function OrdersScreen() {
     [preorderLeadMin, now],
   );
 
-  // Через `useMemo`, а не `orders ?? []` прямо в теле: пустой литерал
-  // рождается заново на каждый рендер и пересчитывал бы всё, что от него
-  // зависит, — включая счётчики на кнопках фильтра.
-  const all = useMemo(() => orders ?? [], [orders]);
-  const list = useMemo(() => {
+  // Дедуплицируем обычные заказы с лентой торгов, чтобы торги не дублировались.
+  const biddingIds = useMemo(
+    () => new Set(biddingOrders.map((o) => o.id)),
+    [biddingOrders],
+  );
+  const all = useMemo(
+    () => (orders ?? []).filter((o) => !biddingIds.has(o.id) && !o.isBidding),
+    [orders, biddingIds],
+  );
+  const regularList = useMemo(() => {
     if (orderKind === 'now') return all.filter(isCurrent);
     if (orderKind === 'scheduled') return all.filter((o) => !isCurrent(o));
     return all;
   }, [all, orderKind, isCurrent]);
+
+  const feedItems = useMemo<FeedItem[]>(() => {
+    if (feedTab === 'bidding') {
+      return biddingOrders.map((order) => ({ kind: 'bidding' as const, order }));
+    }
+    const biddingItems: FeedItem[] =
+      orderKind === 'scheduled'
+        ? []
+        : biddingOrders.map((order) => ({ kind: 'bidding' as const, order }));
+    const regularItems: FeedItem[] = regularList.map((order) => ({
+      kind: 'regular' as const,
+      order,
+    }));
+    return [...biddingItems, ...regularItems];
+  }, [feedTab, orderKind, biddingOrders, regularList]);
 
   /** Сколько заказов каждого рода — числа на кнопках фильтра. */
   const counts = useMemo(() => {
@@ -260,9 +333,76 @@ export default function OrdersScreen() {
     return { all: all.length, now: current, scheduled: all.length - current };
   }, [all, isCurrent]);
 
-  const listLoading = isLoading;
-  const listError = error;
-  const reload = refetch;
+  const totalAllCount = biddingOrders.length + all.length;
+  const listLoading = feedTab === 'bidding' ? biddingLoading : isLoading || biddingLoading;
+  const listError = feedTab === 'bidding' ? biddingError : error;
+  const reload = useCallback(async () => {
+    if (feedTab === 'bidding') {
+      await refetchBidding();
+      return;
+    }
+    await Promise.all([refetch(), refetchBidding()]);
+  }, [feedTab, refetch, refetchBidding]);
+
+  const setCardError = useCallback((orderId: string, message: string | null) => {
+    setCardErrors((prev) => {
+      if (!message) {
+        if (!prev[orderId]) return prev;
+        const next = { ...prev };
+        delete next[orderId];
+        return next;
+      }
+      return { ...prev, [orderId]: message };
+    });
+  }, []);
+
+  const handlePlaceBid = useCallback(
+    async (order: BiddingOrder, request: PlaceBidRequest) => {
+      setCardError(order.id, null);
+      setPendingBidState({
+        orderId: order.id,
+        action: request.bidType === 'accept_client_price' ? 'accept' : 'counter',
+      });
+      try {
+        await placeBid.mutateAsync({
+          orderId: order.id,
+          input: {
+            bidType: request.bidType,
+            proposedPrice: request.proposedPrice,
+            etaMin: request.etaMin,
+            expectedPriceVersion: request.expectedPriceVersion,
+          },
+        });
+      } catch (err) {
+        setCardError(order.id, describeBiddingError(err));
+      } finally {
+        setPendingBidState(null);
+      }
+    },
+    [placeBid, setCardError],
+  );
+
+  const handleWithdrawBid = useCallback(
+    async (order: BiddingOrder, bidId: string) => {
+      setCardError(order.id, null);
+      setPendingBidState({ orderId: order.id, action: 'withdraw' });
+      try {
+        await withdrawBid.mutateAsync({ orderId: order.id, bidId });
+      } catch (err) {
+        setCardError(order.id, describeBiddingError(err));
+      } finally {
+        setPendingBidState(null);
+      }
+    },
+    [withdrawBid, setCardError],
+  );
+
+  const handleBiddingCardPress = useCallback(
+    (order: BiddingOrder) => {
+      router.push(`/(main)/order/${order.id}` as never);
+    },
+    [router],
+  );
 
   /**
    * Нажатие на карточку.
@@ -345,10 +485,63 @@ export default function OrdersScreen() {
         />
       )}
 
-      {/* Переключатель рода заказов. Прячем, когда предзаказов нет вовсе:
-          фильтр из одного значимого варианта — лишний ряд кнопок на экране,
-          где место занимают карточки. */}
-      {counts.scheduled > 0 && (
+      {/* Переключатель «Все | Торги» со счётчиком активных торгов */}
+      <View style={styles.feedHeader}>
+        <Segmented<FeedTab>
+          value={feedTab}
+          onChange={setFeedTab}
+          options={[
+            { value: 'all', label: 'Все', count: totalAllCount },
+            { value: 'bidding', label: 'Торги', count: biddingOrders.length },
+          ]}
+        />
+        {(feedTab === 'bidding' || activeBidsCount > 0) && (
+          <View style={styles.bidsQuotaRow}>
+            <AppText variant="caption" tone="muted">
+              Мои ставки: {activeBidsCount} / {maxActiveBidsPerDriver}
+            </AppText>
+            {activeBidsCount >= maxActiveBidsPerDriver && (
+              <AppText variant="caption" tone="danger">
+                Достигнут лимит
+              </AppText>
+            )}
+          </View>
+        )}
+      </View>
+
+      {notice && (
+        <View
+          testID="bidding-notice-toast"
+          style={[
+            styles.noticeToast,
+            {
+              backgroundColor: colors.surface,
+              borderLeftColor: notice.tone === 'danger' ? colors.danger : colors.primary,
+              borderColor: colors.border,
+            },
+          ]}
+        >
+          <Ionicons
+            name={notice.tone === 'danger' ? 'alert-circle-outline' : 'information-circle-outline'}
+            size={iconTokens.sm}
+            color={notice.tone === 'danger' ? colors.danger : colors.textPrimary}
+          />
+          <AppText variant="label" style={styles.noticeText}>
+            {notice.text}
+          </AppText>
+          <Pressable
+            onPress={() => dismissNotice(notice.id)}
+            hitSlop={spacing.sm}
+            accessibilityRole="button"
+            accessibilityLabel="Закрыть уведомление"
+          >
+            <Ionicons name="close" size={iconTokens.sm} color={colors.textMuted} />
+          </Pressable>
+        </View>
+      )}
+
+      {/* Переключатель рода заказов (только во вкладке «Все», когда есть предзаказы). */}
+      {feedTab === 'all' && counts.scheduled > 0 && (
         <OrderKindFilter value={orderKind} counts={counts} onChange={setOrderKind} />
       )}
 
@@ -356,7 +549,7 @@ export default function OrdersScreen() {
           `isLoading` уже false (замерено, см. query-bridges.test.ts), так что
           скелетоны и без неё не крутились бы вечно. Условие оставлено, чтобы
           порядок ветвей читался однозначно: нет сети — это не «загрузка». */}
-      {listLoading && !isOffline && list.length === 0 ? (
+      {listLoading && !isOffline && feedItems.length === 0 ? (
         <View style={styles.list}>
           <OrderCardSkeleton />
           <OrderCardSkeleton />
@@ -364,21 +557,24 @@ export default function OrdersScreen() {
         </View>
       ) : (
         <FlatList
-          data={list}
-          keyExtractor={(item) => item.id}
-          contentContainerStyle={[styles.list, list.length === 0 && styles.listEmpty]}
+          data={feedItems}
+          keyExtractor={(item) => `${item.kind}:${item.order.id}`}
+          contentContainerStyle={[
+            styles.list,
+            feedItems.length === 0 && styles.listEmpty,
+          ]}
           ListHeaderComponent={
             // Список НЕ пустой, но брать нельзя. Обычное состояние водителя
             // с заказом: сервер отдаёт свободные заказы всегда (v1.99.76,
             // с v1.99.88 — ещё и без радиуса), а принять можно не всегда.
             // Без этой строки выглядело бы как поломка: карточки есть,
             // нажатие ничего не делает.
-            blockedMessage && list.length > 0 ? (
+            feedTab === 'all' && blockedMessage && regularList.length > 0 ? (
               <Surface
                 level={1}
-                style={[styles.blockedNote, { borderColor: colors.warning }]}
+                style={[styles.blockedNote, { borderColor: colors.borderStrong }]}
               >
-                <AppText variant="caption" tone="warning">
+                <AppText variant="caption" tone="secondary">
                   {blockedMessage}
                 </AppText>
               </Surface>
@@ -386,11 +582,34 @@ export default function OrdersScreen() {
           }
           renderItem={({ item, index }) => (
             <StaggerItem index={index}>
-              <OrderCard
-                order={item}
-                onPress={handleCardPress}
-                scheduled={false}
-              />
+              {item.kind === 'bidding' ? (
+                <BiddingOrderCard
+                  order={item.order}
+                  clockOffsetMs={clockOffsetMs}
+                  nowMs={biddingNowMs}
+                  previousClientPrice={
+                    priceFlashes[item.order.id]?.previousPrice ?? null
+                  }
+                  errorMessage={cardErrors[item.order.id] ?? null}
+                  disabled={isOffline || isDriverOffline}
+                  pendingAction={
+                    pendingBidState?.orderId === item.order.id
+                      ? pendingBidState.action
+                      : null
+                  }
+                  onPlaceBid={handlePlaceBid}
+                  onWithdrawBid={handleWithdrawBid}
+                  onPress={handleBiddingCardPress}
+                />
+              ) : (
+                <OrderCard
+                  order={item.order}
+                  onPress={handleCardPress}
+                  scheduled={false}
+                  fallbackCurrencySymbol={profile?.currencySymbol}
+                  fallbackMinorUnitDecimals={profile?.minorUnitDecimals}
+                />
+              )}
             </StaggerItem>
           )}
           refreshControl={
@@ -402,18 +621,27 @@ export default function OrdersScreen() {
             />
           }
           ListEmptyComponent={
-            <AvailableEmpty
-              blockedMessage={blockedMessage}
-              offline={isOffline}
-              driverOffline={isDriverOffline}
-              // Список пуст ИЗ-ЗА ФИЛЬТРА — это не «заказов нет», и говорить
-              // так значило бы врать: заказы есть, просто другого рода.
-              hiddenByFilter={all.length > 0 ? orderKind : null}
-              onShowAll={() => setOrderKind('all')}
-              onGoToOrder={() => router.replace('/(main)/(tabs)/current')}
-              onGoOnline={shift.toggle}
-              goingOnline={shift.isBusy}
-            />
+            feedTab === 'bidding' ? (
+              <BiddingEmpty
+                offline={isOffline}
+                driverOffline={isDriverOffline}
+                onGoOnline={shift.toggle}
+                goingOnline={shift.isBusy}
+              />
+            ) : (
+              <AvailableEmpty
+                blockedMessage={blockedMessage}
+                offline={isOffline}
+                driverOffline={isDriverOffline}
+                // Список пуст ИЗ-ЗА ФИЛЬТРА — это не «заказов нет», и говорить
+                // так значило бы врать: заказы есть, просто другого рода.
+                hiddenByFilter={all.length > 0 && biddingOrders.length === 0 ? orderKind : null}
+                onShowAll={() => setOrderKind('all')}
+                onGoToOrder={() => router.replace('/(main)/(tabs)/current')}
+                onGoOnline={shift.toggle}
+                goingOnline={shift.isBusy}
+              />
+            )
           }
         />
       )}
@@ -665,8 +893,75 @@ function Banner({
   );
 }
 
+function BiddingEmpty({
+  offline,
+  driverOffline,
+  onGoOnline,
+  goingOnline,
+}: {
+  offline: boolean;
+  driverOffline: boolean;
+  onGoOnline: () => void;
+  goingOnline: boolean;
+}) {
+  if (driverOffline) {
+    return (
+      <EmptyState
+        icon="power-outline"
+        tone="warning"
+        title="Вы не на линии"
+        description="Заказы в торгах не приходят, пока вы не на линии."
+        action={{ label: 'Выйти на линию', onPress: onGoOnline, loading: goingOnline }}
+      />
+    );
+  }
+  if (offline) {
+    return (
+      <EmptyState
+        icon="cloud-offline-outline"
+        tone="danger"
+        title="Нет интернета"
+        description="Лоты появятся здесь, как только связь вернётся"
+      />
+    );
+  }
+  return (
+    <EmptyState
+      icon="pricetag-outline"
+      title="Открытых торгов нет"
+      description="Новые заказы со своей ценой появятся здесь автоматически"
+    />
+  );
+}
+
 const createStyles = (_t: Theme) =>
   StyleSheet.create({
+    feedHeader: {
+      paddingHorizontal: spacing.lg,
+      paddingTop: spacing.md,
+      paddingBottom: spacing.xs,
+      gap: spacing.xs,
+    },
+    bidsQuotaRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      paddingHorizontal: spacing.xs,
+    },
+    noticeToast: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      marginHorizontal: spacing.lg,
+      marginTop: spacing.xs,
+      marginBottom: spacing.xs,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
+      borderWidth: 1,
+      borderLeftWidth: 3,
+      borderRadius: radius.sm,
+    },
+    noticeText: { flex: 1 },
     tabs: { paddingHorizontal: spacing.lg, paddingTop: spacing.md, paddingBottom: spacing.sm },
     /* Полоса фильтра над списком: не карточка и не шапка — узкий ряд,
        который не отнимает у карточек больше одной строки. */

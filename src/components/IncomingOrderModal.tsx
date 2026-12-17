@@ -65,6 +65,7 @@ import {
   pickupEtaPresets,
   balancedRows,
   formatDistance,
+  formatMoney,
   pickupEtaStep,
   stripSharedCityPrefix,
 } from '@/lib/utils';
@@ -643,9 +644,11 @@ export function IncomingOrderModal({
             <View>
               <Text style={styles.priceLabel}>Стоимость</Text>
               <Text style={styles.priceValue}>
-                {order.estimatedPrice != null
-                  ? `${Math.round(order.estimatedPrice)} ₽`
-                  : '—'}
+                {formatMoney(
+                  order.agreedPrice ?? order.finalPrice ?? order.estimatedPrice,
+                  order.currencySymbol,
+                  order.minorUnitDecimals,
+                )}
               </Text>
             </View>
             <View style={styles.distance}>

@@ -17,6 +17,9 @@ export interface RecentOrder {
   pickupAddress: string;
   dropoffAddress: string;
   paymentMethod: string;
+  currency?: string | null;
+  currencySymbol?: string | null;
+  minorUnitDecimals?: number | null;
 }
 
 /** Заработок за один день — для столбчатого графика. */
@@ -51,4 +54,7 @@ export interface EarningsResponse {
    * чем то, что было до v1.5.17: график рисовался по `Math.random()`.
    */
   daily?: DailyEarnings[] | null;
+  currency?: string | null;
+  currencySymbol?: string | null;
+  minorUnitDecimals?: number | null;
 }

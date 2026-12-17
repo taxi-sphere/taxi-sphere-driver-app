@@ -26,7 +26,7 @@
 import { memo } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { formatCurrency, formatDistance, formatScheduledAt } from '@/lib/utils';
+import { formatDistance, formatMoney, formatScheduledAt } from '@/lib/utils';
 import { icon as iconTokens, spacing, useTheme, useThemedStyles, type Theme } from '@/lib/theme';
 import {
   AppText,
@@ -59,6 +59,10 @@ interface OrderCardProps {
    * делало бы.
    */
   disabled?: boolean;
+  /** Резервный символ валюты (например, из профиля), если в заказе не передан. */
+  fallbackCurrencySymbol?: string | null;
+  /** Резервная точность валюты, если в заказе не передана. */
+  fallbackMinorUnitDecimals?: number | null;
 }
 
 export const OrderCard = memo(function OrderCard({
@@ -66,9 +70,16 @@ export const OrderCard = memo(function OrderCard({
   onPress,
   scheduled = false,
   disabled = false,
+  fallbackCurrencySymbol,
+  fallbackMinorUnitDecimals,
 }: OrderCardProps) {
   const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
+  const displayPrice =
+    order.agreedPrice ?? order.finalPrice ?? order.clientOfferedPrice ?? order.estimatedPrice;
+  const currencySymbol = order.currencySymbol ?? fallbackCurrencySymbol;
+  const minorUnitDecimals = order.minorUnitDecimals ?? fallbackMinorUnitDecimals;
+  const priceText = formatMoney(displayPrice, currencySymbol, minorUnitDecimals);
 
   /**
    * КОММЕНТАРИИ К ТОЧКАМ — В СПИСКЕ, А НЕ ТОЛЬКО ПОСЛЕ ПРИНЯТИЯ (1.5.51).
@@ -103,7 +114,7 @@ export const OrderCard = memo(function OrderCard({
         onPress(order);
       }}
       disabled={disabled}
-      accessibilityLabel={`Заказ номер ${order.orderNumber}, ${formatCurrency(order.estimatedPrice)}`}
+      accessibilityLabel={`Заказ номер ${order.orderNumber}, ${priceText}`}
     >
       <Surface level={1} style={[styles.card, disabled && styles.cardDisabled]}>
         <View style={styles.head}>
@@ -123,7 +134,7 @@ export const OrderCard = memo(function OrderCard({
             ) : null}
           </View>
           <AppText variant="title" tone="success">
-            {formatCurrency(order.estimatedPrice)}
+            {priceText}
           </AppText>
         </View>
 
