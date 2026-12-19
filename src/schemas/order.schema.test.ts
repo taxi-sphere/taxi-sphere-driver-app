@@ -14,6 +14,7 @@ import {
   availableOrderSchema,
   biddingOrdersResponseSchema,
   currentOrderSchema,
+  exchangeCallResponseSchema,
   placeBidResponseSchema,
   withdrawBidResponseSchema,
 } from './order.schema';
@@ -231,5 +232,171 @@ describe('availableOrderSchema & currentOrderSchema (обратная совме
     });
     expect(withdrawn.status).toBe('withdrawn_by_driver');
     expect(withdrawn.activeBidsCount).toBe(0);
+  });
+});
+
+describe('Биржа заказов HQ-024 (обратная совместимость и приватность)', () => {
+  it('старый ответ AvailableOrder и CurrentOrder без полей Биржи парсится с безопасными дефолтами', () => {
+    const avail = availableOrderSchema.parse({
+      id: 'legacy-1',
+      orderNumber: 77,
+      pickupAddress: 'ул. Советская, 5',
+      pickupLat: 55.7,
+      pickupLng: 37.6,
+      dropoffAddress: 'ул. Пушкина, 12',
+      dropoffLat: 55.72,
+      dropoffLng: 37.65,
+      estimatedPrice: 300,
+      estimatedKm: 4.5,
+      paymentMethod: 'cash',
+      comment: null,
+      scheduledAt: null,
+      serviceName: 'Своя служба',
+      tariffName: 'Эконом',
+      stopsCount: 0,
+      distanceToPickup: 1.1,
+    });
+
+    expect(avail.isExchangeOrder).toBe(false);
+    expect(avail.exchangeMaskedContact).toBe(false);
+    expect(avail.exchangeBlindLabel).toBeNull();
+    expect(avail.exchangeAgentFee).toBeNull();
+    expect(avail.exchangeDriverSubsidy).toBeNull();
+    expect(avail.exchangeNetPayout).toBeNull();
+    expect(avail.exchangeCashToCollect).toBeNull();
+    expect(avail.effectivePerKm).toBeNull();
+    expect(avail.exchangePaymentMethod).toBeNull();
+    expect(avail.serviceName).toBe('Своя служба');
+
+    const cur = currentOrderSchema.parse({
+      id: 'legacy-cur-1',
+      orderNumber: 78,
+      status: 'assigned',
+      clientPhone: '+79991112233',
+      clientName: 'Анна',
+      pickupAddress: 'ул. Советская, 5',
+      pickupLat: 55.7,
+      pickupLng: 37.6,
+      pickupEntrance: '1',
+      pickupNote: null,
+      dropoffAddress: 'ул. Пушкина, 12',
+      dropoffLat: 55.72,
+      dropoffLng: 37.65,
+      dropoffEntrance: null,
+      dropoffNote: null,
+      estimatedPrice: 300,
+      estimatedKm: 4.5,
+      estimatedMin: 12,
+      paymentMethod: 'cash',
+      comment: null,
+      assignedAt: '2026-12-19T08:00:00.000Z',
+      startedAt: null,
+      serviceName: 'Своя служба',
+      tariffName: 'Эконом',
+    });
+
+    expect(cur.isExchangeOrder).toBe(false);
+    expect(cur.exchangeMaskedContact).toBe(false);
+    expect(cur.clientPhone).toBe('+79991112233');
+  });
+
+  it('разбирает payload Биржи с exchangeDriverSubsidy и защищает PII (clientPhone / serviceName)', () => {
+    const avail = availableOrderSchema.parse({
+      id: 'exch-offer-1',
+      orderNumber: 901,
+      pickupAddress: 'ул. Ленина, 1',
+      pickupLat: 55.75,
+      pickupLng: 37.61,
+      dropoffAddress: 'Вокзал',
+      dropoffLat: 55.77,
+      dropoffLng: 37.66,
+      estimatedPrice: 250,
+      estimatedKm: 6,
+      paymentMethod: 'cash',
+      comment: null,
+      scheduledAt: null,
+      serviceName: 'Чужая служба (не должно пройти)',
+      tariffName: null,
+      stopsCount: 0,
+      distanceToPickup: 1.4,
+      isExchangeOrder: true,
+      exchangeBlindLabel: '★4.9',
+      exchangeAgentFee: 25,
+      exchangeDriverSubsidy: 150,
+      exchangeNetPayout: 225,
+      exchangeCashToCollect: 100,
+      exchangeMaskedContact: true,
+      effectivePerKm: 41.7,
+      exchangePaymentMethod: 'cash',
+      currency: 'RUB',
+    });
+
+    expect(avail.isExchangeOrder).toBe(true);
+    expect(avail.exchangeBlindLabel).toBe('★4.9');
+    expect(avail.exchangeAgentFee).toBe(25);
+    expect(avail.exchangeDriverSubsidy).toBe(150);
+    expect(avail.exchangeNetPayout).toBe(225);
+    expect(avail.exchangeCashToCollect).toBe(100);
+    expect(avail.exchangeMaskedContact).toBe(true);
+    expect(avail.effectivePerKm).toBe(41.7);
+    expect(avail.exchangePaymentMethod).toBe('cash');
+    expect(avail.serviceName).toBeNull();
+
+    const cur = currentOrderSchema.parse({
+      id: 'exch-cur-1',
+      orderNumber: 902,
+      status: 'assigned',
+      clientPhone: '+79995554433',
+      clientName: null,
+      pickupAddress: 'ул. Ленина, 1',
+      pickupLat: 55.75,
+      pickupLng: 37.61,
+      pickupEntrance: null,
+      pickupNote: null,
+      dropoffAddress: 'Вокзал',
+      dropoffLat: 55.77,
+      dropoffLng: 37.66,
+      dropoffEntrance: null,
+      dropoffNote: null,
+      estimatedPrice: 250,
+      estimatedKm: 6,
+      estimatedMin: 15,
+      paymentMethod: 'card',
+      comment: null,
+      assignedAt: '2026-12-19T08:00:00.000Z',
+      startedAt: null,
+      serviceName: 'Чужая служба',
+      tariffName: null,
+      isExchangeOrder: true,
+      exchangeMaskedContact: true,
+      exchangeBlindLabel: '★4.9',
+      exchangePaymentMethod: 'card_sender',
+    });
+
+    expect(cur.clientPhone).toBeNull();
+    expect(cur.serviceName).toBeNull();
+    expect(cur.exchangeMaskedContact).toBe(true);
+    expect(cur.exchangePaymentMethod).toBe('card_sender');
+  });
+
+  it('exchangeCallResponseSchema поддерживает both dialTarget и virtualDid', () => {
+    const didPin = exchangeCallResponseSchema.parse({
+      success: true,
+      mode: 'did_pin',
+      bridgeId: 'b-1',
+      dialTarget: '+74950001122',
+      pinCode: '5678',
+      status: 'ready',
+    });
+    expect(didPin.virtualDid).toBe('+74950001122');
+    expect(didPin.pinCode).toBe('5678');
+
+    const sip = exchangeCallResponseSchema.parse({
+      mode: 'two_leg_sip_b2bua',
+      bridgeId: 'b-2',
+      status: 'requested',
+    });
+    expect(sip.mode).toBe('two_leg_sip_b2bua');
+    expect(sip.virtualDid).toBeNull();
   });
 });

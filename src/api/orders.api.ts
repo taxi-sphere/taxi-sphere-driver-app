@@ -16,6 +16,7 @@ import {
   availableOrdersResponseSchema,
   biddingOrdersResponseSchema,
   currentOrderResponseSchema,
+  exchangeCallResponseSchema,
   placeBidResponseSchema,
   scheduledOrdersResponseSchema,
   withdrawBidResponseSchema,
@@ -27,6 +28,7 @@ import type {
   AvailableOrdersResponse,
   BiddingOrdersResponse,
   CurrentOrder,
+  ExchangeCallBridgeResult,
   OrderBidType,
   OrderDetails,
   AcceptOrderResponse,
@@ -523,6 +525,36 @@ export async function withdrawBid(
       extra: { issues: parsed.error?.issues, orderId, bidId },
     });
     throw new Error('Не удалось прочитать ответ сервера');
+  }
+  return parsed.data;
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Биржа заказов (HQ-024): защищённый звонок без раскрытия номера клиента     */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Инициировать защищённый голосовой мост по заказу Биржи
+ * (`POST /api/v1/driver/orders/[id]/exchange-call`).
+ * НИКОГДА не возвращает реальный телефон клиента.
+ */
+export async function requestExchangeCall(
+  orderId: string,
+): Promise<ExchangeCallBridgeResult> {
+  const res = await apiPost(
+    `driver/orders/${orderId}/exchange-call`,
+    {},
+    { retry: 0 },
+  );
+  const parsed = exchangeCallResponseSchema.safeParse(res);
+  if (!parsed.success) {
+    driverLogger.error('Schema validation failed: exchange call', {
+      stack: String(parsed.error?.message ?? parsed.error),
+      screen: 'orders.api',
+      action: 'parse_exchange_call',
+      extra: { issues: parsed.error?.issues, orderId },
+    });
+    throw new Error('Связь доступна только в чате заказа');
   }
   return parsed.data;
 }

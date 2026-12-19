@@ -31,8 +31,16 @@ import { getOrderDetails, getOrderEtaEstimate } from '@/api/orders.api';
 import { useDriverProfile } from '@/hooks/useDriverProfile';
 import { useOrderActions } from '@/hooks/useOrderActions';
 import { classifyActionError, describeAcceptFailure } from '@/lib/order-action-error';
+import {
+  EXCHANGE_ALREADY_TAKEN_MESSAGE,
+  filterOutOrderById,
+  formatExchangeBlindHeader,
+  formatExchangeEconomics,
+  isOrderTakenConflictError,
+} from '@/lib/exchange';
 import { IncomingOrderModal } from '@/components/IncomingOrderModal';
 import { formatDistance, formatMoney } from '@/lib/utils';
+import type { AvailableOrdersResponse } from '@/types/order';
 import {
   icon as iconTokens,
   radius,
@@ -131,6 +139,17 @@ export default function OrderDetailScreen() {
          */
         onSuccess: () => router.replace('/(main)/(tabs)/current'),
         onError: (error) => {
+          if (isOrderTakenConflictError(error) && order.isExchangeOrder) {
+            queryClient.setQueriesData<AvailableOrdersResponse>(
+              { queryKey: ['orders', 'available'] },
+              (prev) =>
+                prev ? { ...prev, items: filterOutOrderById(prev.items, order.id) } : prev,
+            );
+            void queryClient.invalidateQueries({ queryKey: ['orders', 'available'] });
+            void queryClient.invalidateQueries({ queryKey: ['order', id, 'details'] });
+            void notify('Заказ недоступен', EXCHANGE_ALREADY_TAKEN_MESSAGE);
+            return;
+          }
           // 1.5.65: раньше окно молча закрывалось. Карточку перечитываем —
           // заказ мог уйти другому водителю.
           void queryClient.invalidateQueries({ queryKey: ['order', id, 'details'] });
@@ -184,6 +203,10 @@ export default function OrderDetailScreen() {
 
   const currencySymbol = order.currencySymbol ?? profile?.currencySymbol ?? '₽';
   const minorUnitDecimals = order.minorUnitDecimals ?? profile?.minorUnitDecimals ?? 0;
+  const isExchange = Boolean(order.isExchangeOrder);
+  const exchangeEcon = isExchange
+    ? formatExchangeEconomics(order, currencySymbol, minorUnitDecimals)
+    : null;
   const displayPrice =
     order.agreedPrice ?? order.finalPrice ?? order.clientOfferedPrice ?? order.estimatedPrice;
 
@@ -201,8 +224,15 @@ export default function OrderDetailScreen() {
             № {order.orderNumber}
           </AppText>
           <AppText variant="display" tone="success">
-            {formatMoney(displayPrice, currencySymbol, minorUnitDecimals)}
+            {exchangeEcon
+              ? exchangeEcon.netPayoutText
+              : formatMoney(displayPrice, currencySymbol, minorUnitDecimals)}
           </AppText>
+          {isExchange ? (
+            <AppText variant="caption" tone="secondary" weight="600">
+              {formatExchangeBlindHeader(order)}
+            </AppText>
+          ) : null}
           {order.isBidding ? (
             <View
               testID="order-detail-agreed-badge"
@@ -228,6 +258,18 @@ export default function OrderDetailScreen() {
         </Surface>
 
         <Surface level={1} padded={false} style={styles.details}>
+          {exchangeEcon?.subsidyBreakdownText && (
+            <DetailRow label="Расчёт" value={exchangeEcon.subsidyBreakdownText} />
+          )}
+          {exchangeEcon && exchangeEcon.agentFee > 0 && (
+            <DetailRow
+              label="Агентские"
+              value={`-${formatMoney(exchangeEcon.agentFee, currencySymbol, minorUnitDecimals)}`}
+            />
+          )}
+          {exchangeEcon?.perKmText && (
+            <DetailRow label="Ставка" value={exchangeEcon.perKmText} />
+          )}
           {order.isBidding && order.tariffEstimatedPrice != null && (
             <DetailRow
               label="Ориентир тарифа"
@@ -251,7 +293,7 @@ export default function OrderDetailScreen() {
             />
           )}
           {order.tariffName && <DetailRow label="Тариф" value={order.tariffName} />}
-          {order.serviceName && <DetailRow label="Служба" value={order.serviceName} />}
+          {!isExchange && order.serviceName && <DetailRow label="Служба" value={order.serviceName} />}
           {order.stopsCount > 0 && (
             <DetailRow label="Остановки" value={String(order.stopsCount)} />
           )}

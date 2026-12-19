@@ -26,6 +26,8 @@ import { ScrollView } from 'react-native';
 import { useRouter } from 'expo-router';
 import Constants from 'expo-constants';
 import { useSettingsStore } from '@/stores/settings.store';
+import { useDriverProfile } from '@/hooks/useDriverProfile';
+import { formatExchangeFiltersSummary } from '@/lib/exchange';
 import { useThemedStyles } from '@/lib/theme';
 import { Screen } from '@/components/ui';
 import { Section, SettingLink, createSettingsStyles } from '@/components/settings';
@@ -40,6 +42,8 @@ export default function SettingsScreen() {
   const preferredNavigator = useSettingsStore((s) => s.preferredNavigator);
   const themeMode = useSettingsStore((s) => s.themeMode);
   const serverUrl = useSettingsStore((s) => s.serverUrl);
+  const exchangeFilters = useSettingsStore((s) => s.exchangeFilters);
+  const { data: profile } = useDriverProfile();
 
   /**
    * Подписи показывают ТЕКУЩЕЕ состояние, а не список возможностей.
@@ -60,10 +64,21 @@ export default function SettingsScreen() {
   const themeSummary =
     themeMode === 'system' ? 'как в телефоне' : themeMode === 'dark' ? 'тёмная' : 'светлая';
 
+  const exchangeSummary = formatExchangeFiltersSummary(
+    exchangeFilters,
+    profile?.currencySymbol,
+  );
+
   return (
     <Screen edges={['bottom']}>
       <ScrollView contentContainerStyle={styles.content}>
         <Section>
+          <SettingLink
+            icon="swap-horizontal-outline"
+            label="Биржа заказов"
+            hint={exchangeSummary}
+            onPress={() => router.push('/(main)/settings/exchange')}
+          />
           <SettingLink
             icon="notifications-outline"
             label="Уведомления и звук"

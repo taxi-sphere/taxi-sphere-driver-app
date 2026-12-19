@@ -190,6 +190,21 @@ export const availableOrderSchema = z.object({
   currency: z.string().nullish().default(null),
   currencySymbol: z.string().nullish().default(null),
   minorUnitDecimals: z.number().int().min(0).max(4).nullish().default(null),
+  // Аддитивные поля Биржи заказов (HQ-024): `.nullish()` сохраняет совместимость со старыми серверами.
+  isExchangeOrder: z.boolean().nullish().default(false),
+  exchangeOfferId: z.string().nullish().default(null),
+  exchangeBlindLabel: z.string().nullish().default(null),
+  exchangeSenderTrust: z.number().nullish().default(null),
+  exchangeBaseFare: z.number().nullish().default(null),
+  exchangeAgentFee: z.number().nullish().default(null),
+  exchangeDriverSubsidy: z.number().nullish().default(null),
+  exchangeNetPayout: z.number().nullish().default(null),
+  exchangeCashToCollect: z.number().nullish().default(null),
+  exchangeMaskedContact: z.boolean().nullish().default(false),
+  effectivePerKm: z.number().nullish().default(null),
+  exchangePaymentMethod: z.string().nullish().default(null),
+  isPriorityPool: z.boolean().nullish().default(false),
+  exchangeVehicleClass: z.string().nullish().default(null),
 })
   .transform((raw) => {
     const currencyMeta = resolveCurrencyMeta({
@@ -197,6 +212,7 @@ export const availableOrderSchema = z.object({
       currencySymbol: raw.currencySymbol,
       minorUnitDecimals: raw.minorUnitDecimals,
     });
+    const isExchangeOrder = Boolean(raw.isExchangeOrder);
     const {
       clientPrice: rawClientPrice,
       counterStepPresets: rawStepPresets,
@@ -205,6 +221,8 @@ export const availableOrderSchema = z.object({
     } = raw;
     return {
       ...rest,
+      // Защита от утечки названия чужой службы на клиенте («Слепая биржа»).
+      serviceName: isExchangeOrder ? null : rest.serviceName,
       isBidding: Boolean(raw.isBidding),
       clientOfferedPrice: raw.clientOfferedPrice ?? rawClientPrice ?? null,
       counterSteps: raw.counterSteps ?? rawStepPresets ?? [],
@@ -212,6 +230,9 @@ export const availableOrderSchema = z.object({
       currency: currencyMeta.currency,
       currencySymbol: currencyMeta.currencySymbol,
       minorUnitDecimals: currencyMeta.minorUnitDecimals,
+      isExchangeOrder,
+      exchangeMaskedContact: Boolean(raw.exchangeMaskedContact) || isExchangeOrder,
+      isPriorityPool: Boolean(raw.isPriorityPool),
     };
   });
 
@@ -508,6 +529,21 @@ export const currentOrderSchema = z.object({
   currency: z.string().nullish().default(null),
   currencySymbol: z.string().nullish().default(null),
   minorUnitDecimals: z.number().int().min(0).max(4).nullish().default(null),
+  // Аддитивные поля Биржи заказов (HQ-024): `.nullish()` сохраняет совместимость со старыми серверами.
+  isExchangeOrder: z.boolean().nullish().default(false),
+  exchangeOfferId: z.string().nullish().default(null),
+  exchangeBlindLabel: z.string().nullish().default(null),
+  exchangeSenderTrust: z.number().nullish().default(null),
+  exchangeBaseFare: z.number().nullish().default(null),
+  exchangeAgentFee: z.number().nullish().default(null),
+  exchangeDriverSubsidy: z.number().nullish().default(null),
+  exchangeNetPayout: z.number().nullish().default(null),
+  exchangeCashToCollect: z.number().nullish().default(null),
+  exchangeMaskedContact: z.boolean().nullish().default(false),
+  effectivePerKm: z.number().nullish().default(null),
+  exchangePaymentMethod: z.string().nullish().default(null),
+  isPriorityPool: z.boolean().nullish().default(false),
+  exchangeVehicleClass: z.string().nullish().default(null),
 })
   .transform((raw) => {
     const currencyMeta = resolveCurrencyMeta({
@@ -515,6 +551,8 @@ export const currentOrderSchema = z.object({
       currencySymbol: raw.currencySymbol,
       minorUnitDecimals: raw.minorUnitDecimals,
     });
+    const isExchangeOrder = Boolean(raw.isExchangeOrder);
+    const exchangeMaskedContact = Boolean(raw.exchangeMaskedContact) || isExchangeOrder;
     const {
       clientPrice: rawClientPrice,
       counterStepPresets: rawStepPresets,
@@ -523,6 +561,9 @@ export const currentOrderSchema = z.object({
     } = raw;
     return {
       ...rest,
+      // При маскировании контакта Биржи сырой телефон и название чужой службы не попадают в UI.
+      clientPhone: exchangeMaskedContact ? null : (raw.clientPhone ?? null),
+      serviceName: isExchangeOrder ? null : rest.serviceName,
       isBidding: Boolean(raw.isBidding),
       clientOfferedPrice: raw.clientOfferedPrice ?? rawClientPrice ?? null,
       counterSteps: raw.counterSteps ?? rawStepPresets ?? [],
@@ -530,8 +571,31 @@ export const currentOrderSchema = z.object({
       currency: currencyMeta.currency,
       currencySymbol: currencyMeta.currencySymbol,
       minorUnitDecimals: currencyMeta.minorUnitDecimals,
+      isExchangeOrder,
+      exchangeMaskedContact,
+      isPriorityPool: Boolean(raw.isPriorityPool),
     };
   });
+
+/** Ответ защищённого звонка по заказу Биржи (`POST /driver/orders/[id]/exchange-call`). */
+export const exchangeCallResponseSchema = z
+  .object({
+    success: z.boolean().optional(),
+    mode: z.enum(['two_leg_sip_b2bua', 'did_pin']),
+    bridgeId: z.string().nullish().default(null),
+    virtualDid: z.string().nullish().default(null),
+    dialTarget: z.string().nullish().default(null),
+    pinCode: z.string().nullish().default(null),
+    status: z.string().nullish().default('requested'),
+  })
+  .transform((raw) => ({
+    mode: raw.mode,
+    bridgeId: raw.bridgeId ?? null,
+    virtualDid: raw.virtualDid ?? raw.dialTarget ?? null,
+    dialTarget: raw.dialTarget ?? raw.virtualDid ?? null,
+    pinCode: raw.pinCode ?? null,
+    status: raw.status ?? 'requested',
+  }));
 
 /**
  * Все активные заказы водителя (`GET /driver/orders/active`, сервер

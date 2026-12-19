@@ -195,6 +195,23 @@ export interface WithdrawBidResponse {
   activeBidsCount: number;
 }
 
+/** Способ оплаты в контракте Биржи заказов (HQ-024). */
+export type ExchangePaymentMethod =
+  | 'cash'
+  | 'card_sender'
+  | 'bonus_sender'
+  | (string & {});
+
+/** Ответ `POST /api/v1/driver/orders/[id]/exchange-call` (HQ-024). */
+export interface ExchangeCallBridgeResult {
+  mode: 'two_leg_sip_b2bua' | 'did_pin';
+  bridgeId: string | null;
+  virtualDid: string | null;
+  dialTarget: string | null;
+  pinCode: string | null;
+  status: string;
+}
+
 /** Заказ из списка доступных (GET /driver/orders/available) */
 export interface AvailableOrder {
   id: string;
@@ -248,6 +265,21 @@ export interface AvailableOrder {
   currency?: string;
   currencySymbol?: string;
   minorUnitDecimals?: number;
+  /** Поля Биржи заказов (HQ-024, аддитивные — обратная совместимость со старыми серверами). */
+  isExchangeOrder?: boolean;
+  exchangeOfferId?: string | null;
+  exchangeBlindLabel?: string | null;
+  exchangeSenderTrust?: number | null;
+  exchangeBaseFare?: number | null;
+  exchangeAgentFee?: number | null;
+  exchangeDriverSubsidy?: number | null;
+  exchangeNetPayout?: number | null;
+  exchangeCashToCollect?: number | null;
+  exchangeMaskedContact?: boolean;
+  effectivePerKm?: number | null;
+  exchangePaymentMethod?: ExchangePaymentMethod | null;
+  isPriorityPool?: boolean;
+  exchangeVehicleClass?: string | null;
 }
 
 /** Текущий активный заказ (GET /driver/orders/current) */
@@ -307,6 +339,21 @@ export interface CurrentOrder {
   currency?: string;
   currencySymbol?: string;
   minorUnitDecimals?: number;
+  /** Поля Биржи заказов (HQ-024, аддитивные — обратная совместимость со старыми серверами). */
+  isExchangeOrder?: boolean;
+  exchangeOfferId?: string | null;
+  exchangeBlindLabel?: string | null;
+  exchangeSenderTrust?: number | null;
+  exchangeBaseFare?: number | null;
+  exchangeAgentFee?: number | null;
+  exchangeDriverSubsidy?: number | null;
+  exchangeNetPayout?: number | null;
+  exchangeCashToCollect?: number | null;
+  exchangeMaskedContact?: boolean;
+  effectivePerKm?: number | null;
+  exchangePaymentMethod?: ExchangePaymentMethod | null;
+  isPriorityPool?: boolean;
+  exchangeVehicleClass?: string | null;
 }
 
 /**

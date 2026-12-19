@@ -12,6 +12,11 @@ import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { MapOrientation } from '@/lib/map-orientation';
+import {
+  DEFAULT_EXCHANGE_FILTERS,
+  normalizeExchangeFilters,
+  type ExchangeDriverFilters,
+} from '@/lib/exchange';
 
 type NavigatorApp = 'yandex' | '2gis' | 'google';
 type ThemeMode = 'light' | 'dark' | 'system';
@@ -125,6 +130,8 @@ interface SettingsState {
    * разглядывания района.
    */
   mapOrientation: MapOrientation;
+  /** Личные фильтры водителя для заказов Биржи (HQ-024). */
+  exchangeFilters: ExchangeDriverFilters;
 
   setServerUrl: (url: string) => void;
   setSoundEnabled: (enabled: boolean) => void;
@@ -144,6 +151,9 @@ interface SettingsState {
   setKeepScreenOn: (enabled: boolean) => void;
   setAutoFollowMap: (enabled: boolean) => void;
   setMapOrientation: (orientation: MapOrientation) => void;
+  setExchangeFilters: (filters: ExchangeDriverFilters) => void;
+  updateExchangeFilters: (patch: Partial<ExchangeDriverFilters>) => void;
+  resetExchangeFilters: () => void;
 }
 
 export const useSettingsStore = create<SettingsState>()(
@@ -171,6 +181,10 @@ export const useSettingsStore = create<SettingsState>()(
       keepScreenOn: true,
       autoFollowMap: true,
       mapOrientation: 'course',
+      exchangeFilters: {
+        ...DEFAULT_EXCHANGE_FILTERS,
+        allowedPaymentMethods: [...DEFAULT_EXCHANGE_FILTERS.allowedPaymentMethods],
+      },
 
       setServerUrl: (serverUrl) => set({ serverUrl }),
       setSoundEnabled: (soundEnabled) => set({ soundEnabled }),
@@ -193,6 +207,22 @@ export const useSettingsStore = create<SettingsState>()(
       setKeepScreenOn: (keepScreenOn) => set({ keepScreenOn }),
       setAutoFollowMap: (autoFollowMap) => set({ autoFollowMap }),
       setMapOrientation: (mapOrientation) => set({ mapOrientation }),
+      setExchangeFilters: (exchangeFilters) =>
+        set({ exchangeFilters: normalizeExchangeFilters(exchangeFilters) }),
+      updateExchangeFilters: (patch) =>
+        set((state) => ({
+          exchangeFilters: normalizeExchangeFilters({
+            ...state.exchangeFilters,
+            ...patch,
+          }),
+        })),
+      resetExchangeFilters: () =>
+        set({
+          exchangeFilters: {
+            ...DEFAULT_EXCHANGE_FILTERS,
+            allowedPaymentMethods: [...DEFAULT_EXCHANGE_FILTERS.allowedPaymentMethods],
+          },
+        }),
     }),
     {
       name: 'ts-driver-settings',

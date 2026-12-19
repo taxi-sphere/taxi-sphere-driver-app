@@ -140,6 +140,7 @@ function MainStack() {
       />
       {/* Разделы настроек (1.5.53). Заголовки задают сами экраны — здесь
         * только регистрация в стеке. */}
+      <Stack.Screen name="settings/exchange" options={{ headerShown: true }} />
       <Stack.Screen name="settings/notifications" options={{ headerShown: true }} />
       <Stack.Screen name="settings/map" options={{ headerShown: true }} />
       <Stack.Screen name="settings/appearance" options={{ headerShown: true }} />

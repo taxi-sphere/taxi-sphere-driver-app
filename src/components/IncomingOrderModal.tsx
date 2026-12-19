@@ -69,6 +69,12 @@ import {
   pickupEtaStep,
   stripSharedCityPrefix,
 } from '@/lib/utils';
+import {
+  exchangePaymentLabel,
+  exchangeTrustDotColor,
+  formatExchangeBlindHeader,
+  formatExchangeEconomics,
+} from '@/lib/exchange';
 import { haptics } from '@/lib/haptics';
 import { playNewOrderSound } from '@/services/sound.service';
 import {
@@ -528,7 +534,30 @@ export function IncomingOrderModal({
     outputRange: [0.5, 0],
   });
 
+  const isExchange = Boolean(order?.isExchangeOrder);
+  const exchangeHeader = useMemo(
+    () => (order?.isExchangeOrder ? formatExchangeBlindHeader(order) : null),
+    [order],
+  );
+  const exchangeEcon = useMemo(
+    () => (order?.isExchangeOrder ? formatExchangeEconomics(order) : null),
+    [order],
+  );
+
   const paymentLabel = useMemo(() => {
+    if (order?.isExchangeOrder) {
+      const label = exchangePaymentLabel(order);
+      switch (order.paymentMethod) {
+        case 'cash':
+          return { icon: 'cash-outline' as const, text: label ?? 'Наличные' };
+        case 'card':
+          return { icon: 'card-outline' as const, text: label ?? 'Безнал Биржи' };
+        case 'bonus':
+          return { icon: 'gift-outline' as const, text: label ?? 'Бонусы Биржи' };
+        default:
+          return { icon: 'help-circle-outline' as const, text: label ?? '—' };
+      }
+    }
     switch (order?.paymentMethod) {
       case 'cash':
         return { icon: 'cash-outline' as const, text: 'Наличные' };
@@ -539,7 +568,7 @@ export function IncomingOrderModal({
       default:
         return { icon: 'help-circle-outline' as const, text: '—' };
     }
-  }, [order?.paymentMethod]);
+  }, [order]);
 
   if (!order) return null;
 
@@ -569,7 +598,11 @@ export function IncomingOrderModal({
                   {mode === 'offer' ? 'Входящий заказ' : 'Новый заказ'}
                 </Text>
                 <Text style={styles.headerSubtitle}>
-                  {mode === 'offer' ? 'Предложение от диспетчера' : 'Подтвердите взятие'}
+                  {isExchange
+                    ? 'Заказ с Биржи'
+                    : mode === 'offer'
+                      ? 'Предложение от диспетчера'
+                      : 'Подтвердите взятие'}
                 </Text>
               </View>
             </View>
@@ -585,6 +618,21 @@ export function IncomingOrderModal({
               </View>
             </View>
           </View>
+
+          {/* Слепая биржа (HQ-024): нейтральная строка над маршрутом без названия чужой службы */}
+          {exchangeHeader ? (
+            <View style={styles.exchangeHeaderRow} testID="incoming-exchange-blind-label">
+              <View
+                style={[
+                  styles.exchangeHeaderDot,
+                  { backgroundColor: exchangeTrustDotColor(order.exchangeSenderTrust) },
+                ]}
+              />
+              <Text style={styles.exchangeHeaderText} numberOfLines={1}>
+                {exchangeHeader}
+              </Text>
+            </View>
+          ) : null}
 
           {/* Маршрут */}
           <View style={styles.routeRow}>
@@ -641,14 +689,18 @@ export function IncomingOrderModal({
 
           {/* Цена + рейтинг */}
           <View style={styles.priceRow}>
-            <View>
-              <Text style={styles.priceLabel}>Стоимость</Text>
+            <View style={styles.priceLeft}>
+              <Text style={styles.priceLabel}>
+                {exchangeEcon && exchangeEcon.agentFee > 0 ? 'Чистая выплата' : 'Стоимость'}
+              </Text>
               <Text style={styles.priceValue}>
-                {formatMoney(
-                  order.agreedPrice ?? order.finalPrice ?? order.estimatedPrice,
-                  order.currencySymbol,
-                  order.minorUnitDecimals,
-                )}
+                {exchangeEcon
+                  ? exchangeEcon.netPayoutText
+                  : formatMoney(
+                      order.agreedPrice ?? order.finalPrice ?? order.estimatedPrice,
+                      order.currencySymbol,
+                      order.minorUnitDecimals,
+                    )}
               </Text>
             </View>
             <View style={styles.distance}>
@@ -658,6 +710,19 @@ export function IncomingOrderModal({
               </Text>
             </View>
           </View>
+
+          {exchangeEcon && (exchangeEcon.subsidyBreakdownText || exchangeEcon.metaLineText) ? (
+            <View style={styles.exchangeEconBlock} testID="incoming-exchange-economics">
+              {exchangeEcon.subsidyBreakdownText ? (
+                <Text style={styles.exchangeSubsidyText}>
+                  {exchangeEcon.subsidyBreakdownText}
+                </Text>
+              ) : null}
+              {exchangeEcon.metaLineText ? (
+                <Text style={styles.exchangeMetaText}>{exchangeEcon.metaLineText}</Text>
+              ) : null}
+            </View>
+          ) : null}
 
           {/* Селектор времени подачи */}
           <EtaSelector
@@ -799,6 +864,14 @@ const createStyles = (t: Theme) =>
     },
     paymentRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
     paymentText: { color: t.colors.textMuted, ...text.caption },
+    exchangeHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs,
+      marginBottom: spacing.md,
+    },
+    exchangeHeaderDot: { width: 6, height: 6, borderRadius: 3 },
+    exchangeHeaderText: { color: t.colors.textSecondary, ...text.caption, fontWeight: '600', flex: 1 },
 
     routeRow: { flexDirection: 'row', gap: spacing.lg, marginBottom: spacing.lg },
     routeDots: { alignItems: 'center', paddingTop: 6, width: 12 },
@@ -841,8 +914,12 @@ const createStyles = (t: Theme) =>
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
-      marginBottom: spacing.lg,
+      marginBottom: spacing.sm,
     },
+    priceLeft: { flex: 1, paddingRight: spacing.md },
+    exchangeEconBlock: { gap: 2, marginBottom: spacing.lg },
+    exchangeSubsidyText: { color: t.colors.textSecondary, ...text.caption, fontWeight: '600' },
+    exchangeMetaText: { color: t.colors.textMuted, ...text.caption },
     priceLabel: { color: t.colors.textMuted, ...text.caption, marginBottom: 2 },
     priceValue: {
       color: t.colors.success,

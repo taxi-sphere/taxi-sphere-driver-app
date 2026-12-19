@@ -36,7 +36,14 @@ import { useShiftToggle } from '@/hooks/useShiftToggle';
 import { useBiddingStore } from '@/stores/bidding.store';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useOfferStore } from '@/stores/offer.store';
+import { useSettingsStore } from '@/stores/settings.store';
 import { describeBiddingError } from '@/lib/bidding';
+import {
+  EXCHANGE_ALREADY_TAKEN_MESSAGE,
+  filterOutOrderById,
+  isOrderTakenConflictError,
+  matchesExchangeFilters,
+} from '@/lib/exchange';
 import { isOrderCurrent } from '@/lib/preorder-timing';
 import { classifyActionError, describeAcceptFailure } from '@/lib/order-action-error';
 import { socketService } from '@/services/socket.service';
@@ -65,10 +72,15 @@ import {
   useThemedStyles,
   type Theme,
 } from '@/lib/theme';
-import type { AvailableOrder, BiddingOrder, CurrentOrder } from '@/types/order';
+import type {
+  AvailableOrder,
+  AvailableOrdersResponse,
+  BiddingOrder,
+  CurrentOrder,
+} from '@/types/order';
 
-/** Верхний переключатель ленты: весь список или только торги. */
-type FeedTab = 'all' | 'bidding';
+/** Верхний переключатель ленты: весь список, торги или Биржа заказов. */
+type FeedTab = 'all' | 'bidding' | 'exchange';
 
 /** Род заказов в списке: все, только на сейчас, только предзаказы. */
 type OrderKind = 'all' | 'now' | 'scheduled';
@@ -108,7 +120,9 @@ export default function OrdersScreen() {
   const clockOffsetMs = useBiddingStore((s) => s.clockOffsetMs);
   const priceFlashes = useBiddingStore((s) => s.priceFlashes);
   const notice = useBiddingStore((s) => s.notice);
+  const showNotice = useBiddingStore((s) => s.showNotice);
   const dismissNotice = useBiddingStore((s) => s.dismissNotice);
+  const exchangeFilters = useSettingsStore((s) => s.exchangeFilters);
 
   const { accept } = useOrderActions();
   const shift = useShiftToggle();
@@ -226,6 +240,20 @@ export default function OrdersScreen() {
             }
           },
           onError: (error) => {
+            // HQ-024: при 409 мгновенно убираем карточку из кэша и показываем чёткий тост.
+            const isConflict = isOrderTakenConflictError(error);
+            if (isConflict && pendingOrder.isExchangeOrder) {
+              queryClient.setQueriesData<AvailableOrdersResponse>(
+                { queryKey: ['orders', 'available'] },
+                (prev) =>
+                  prev
+                    ? { ...prev, items: filterOutOrderById(prev.items, pendingOrder.id) }
+                    : prev,
+              );
+              showNotice('danger', EXCHANGE_ALREADY_TAKEN_MESSAGE);
+              void queryClient.invalidateQueries({ queryKey: ['orders', 'available'] });
+              return;
+            }
             // 1.5.65: раньше окно молча закрывалось. Заказ мог уйти другому
             // водителю — список обновляем сразу, а причину говорим словами.
             void queryClient.invalidateQueries({ queryKey: ['orders', 'available'] });
@@ -236,7 +264,7 @@ export default function OrdersScreen() {
         },
       );
     },
-    [accept, pendingOrder, router, queryClient, notify],
+    [accept, pendingOrder, router, queryClient, notify, showNotice],
   );
 
   const handleDismissModal = useCallback(() => {
@@ -297,14 +325,31 @@ export default function OrdersScreen() {
     [preorderLeadMin, now],
   );
 
-  // Дедуплицируем обычные заказы с лентой торгов, чтобы торги не дублировались.
+  // Дедуплицируем обычные заказы с лентой торгов и применяем личные фильтры Биржи (HQ-024).
   const biddingIds = useMemo(
     () => new Set(biddingOrders.map((o) => o.id)),
     [biddingOrders],
   );
-  const all = useMemo(
-    () => (orders ?? []).filter((o) => !biddingIds.has(o.id) && !o.isBidding),
+  const rawExchangeCount = useMemo(
+    () =>
+      (orders ?? []).filter(
+        (o) => !biddingIds.has(o.id) && !o.isBidding && Boolean(o.isExchangeOrder),
+      ).length,
     [orders, biddingIds],
+  );
+  const all = useMemo(
+    () =>
+      (orders ?? []).filter(
+        (o) =>
+          !biddingIds.has(o.id) &&
+          !o.isBidding &&
+          matchesExchangeFilters(o, exchangeFilters),
+      ),
+    [orders, biddingIds, exchangeFilters],
+  );
+  const exchangeOrders = useMemo(
+    () => all.filter((o) => Boolean(o.isExchangeOrder)),
+    [all],
   );
   const regularList = useMemo(() => {
     if (orderKind === 'now') return all.filter(isCurrent);
@@ -316,6 +361,9 @@ export default function OrdersScreen() {
     if (feedTab === 'bidding') {
       return biddingOrders.map((order) => ({ kind: 'bidding' as const, order }));
     }
+    if (feedTab === 'exchange') {
+      return exchangeOrders.map((order) => ({ kind: 'regular' as const, order }));
+    }
     const biddingItems: FeedItem[] =
       orderKind === 'scheduled'
         ? []
@@ -325,7 +373,7 @@ export default function OrdersScreen() {
       order,
     }));
     return [...biddingItems, ...regularItems];
-  }, [feedTab, orderKind, biddingOrders, regularList]);
+  }, [feedTab, orderKind, biddingOrders, exchangeOrders, regularList]);
 
   /** Сколько заказов каждого рода — числа на кнопках фильтра. */
   const counts = useMemo(() => {
@@ -334,11 +382,20 @@ export default function OrdersScreen() {
   }, [all, isCurrent]);
 
   const totalAllCount = biddingOrders.length + all.length;
-  const listLoading = feedTab === 'bidding' ? biddingLoading : isLoading || biddingLoading;
+  const listLoading =
+    feedTab === 'bidding'
+      ? biddingLoading
+      : feedTab === 'exchange'
+        ? isLoading
+        : isLoading || biddingLoading;
   const listError = feedTab === 'bidding' ? biddingError : error;
   const reload = useCallback(async () => {
     if (feedTab === 'bidding') {
       await refetchBidding();
+      return;
+    }
+    if (feedTab === 'exchange') {
+      await refetch();
       return;
     }
     await Promise.all([refetch(), refetchBidding()]);
@@ -485,7 +542,7 @@ export default function OrdersScreen() {
         />
       )}
 
-      {/* Переключатель «Все | Торги» со счётчиком активных торгов */}
+      {/* Переключатель «Все | Торги | Биржа» (чистая типографика по §5A) */}
       <View style={styles.feedHeader}>
         <Segmented<FeedTab>
           value={feedTab}
@@ -493,6 +550,7 @@ export default function OrdersScreen() {
           options={[
             { value: 'all', label: 'Все', count: totalAllCount },
             { value: 'bidding', label: 'Торги', count: biddingOrders.length },
+            { value: 'exchange', label: 'Биржа', count: exchangeOrders.length },
           ]}
         />
         {(feedTab === 'bidding' || activeBidsCount > 0) && (
@@ -625,6 +683,16 @@ export default function OrdersScreen() {
               <BiddingEmpty
                 offline={isOffline}
                 driverOffline={isDriverOffline}
+                onGoOnline={shift.toggle}
+                goingOnline={shift.isBusy}
+              />
+            ) : feedTab === 'exchange' ? (
+              <ExchangeEmpty
+                offline={isOffline}
+                driverOffline={isDriverOffline}
+                exchangeDisabled={!exchangeFilters.enabled}
+                hiddenByFilters={rawExchangeCount > 0 && exchangeOrders.length === 0}
+                onOpenSettings={() => router.push('/(main)/settings/exchange')}
                 onGoOnline={shift.toggle}
                 goingOnline={shift.isBusy}
               />
@@ -930,6 +998,73 @@ function BiddingEmpty({
       icon="pricetag-outline"
       title="Открытых торгов нет"
       description="Новые заказы со своей ценой появятся здесь автоматически"
+    />
+  );
+}
+
+function ExchangeEmpty({
+  offline,
+  driverOffline,
+  exchangeDisabled,
+  hiddenByFilters,
+  onOpenSettings,
+  onGoOnline,
+  goingOnline,
+}: {
+  offline: boolean;
+  driverOffline: boolean;
+  exchangeDisabled: boolean;
+  hiddenByFilters: boolean;
+  onOpenSettings: () => void;
+  onGoOnline: () => void;
+  goingOnline: boolean;
+}) {
+  if (driverOffline) {
+    return (
+      <EmptyState
+        icon="power-outline"
+        tone="warning"
+        title="Вы не на линии"
+        description="Заказы Биржи не приходят, пока вы не на линии."
+        action={{ label: 'Выйти на линию', onPress: onGoOnline, loading: goingOnline }}
+      />
+    );
+  }
+  if (offline) {
+    return (
+      <EmptyState
+        icon="cloud-offline-outline"
+        tone="danger"
+        title="Нет интернета"
+        description="Лоты Биржи появятся здесь, как только связь вернётся"
+      />
+    );
+  }
+  if (exchangeDisabled) {
+    return (
+      <EmptyState
+        icon="swap-horizontal-outline"
+        title="Показ Биржи выключен"
+        description="Включите заказы Биржи в настройках, чтобы видеть партнёрские заказы."
+        action={{ label: 'Настройки Биржи', onPress: onOpenSettings }}
+      />
+    );
+  }
+  if (hiddenByFilters) {
+    return (
+      <EmptyState
+        icon="funnel-outline"
+        title="Заказы скрыты фильтрами"
+        description="Есть заказы Биржи, но они не подходят под ваши личные лимиты."
+        action={{ label: 'Изменить фильтры', onPress: onOpenSettings }}
+      />
+    );
+  }
+  return (
+    <EmptyState
+      icon="swap-horizontal-outline"
+      title="Заказов с Биржи нет"
+      description="Новые партнёрские заказы появятся здесь автоматически"
     />
   );
 }

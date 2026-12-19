@@ -73,7 +73,19 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useActiveOrders, activeOrdersQueryKey } from '@/hooks/useCurrentOrder';
 import { useAvailableOrders } from '@/hooks/useAvailableOrders';
 import { useDriverProfile } from '@/hooks/useDriverProfile';
-import { arriveStop, rateClient, releaseOrder, setWaiting } from '@/api/orders.api';
+import {
+  arriveStop,
+  rateClient,
+  releaseOrder,
+  requestExchangeCall,
+  setWaiting,
+} from '@/api/orders.api';
+import {
+  EXCHANGE_HIDDEN_PHONE_LABEL,
+  executeExchangeCall,
+  formatExchangeBlindHeader,
+  formatExchangeEconomics,
+} from '@/lib/exchange';
 import { nextPendingStop, stopActionLabel } from '@/lib/order-stop-progress';
 import { pickupEtaState } from '@/lib/pickup-eta';
 import { rideCostOf } from '@/lib/trip-receipt';
@@ -309,6 +321,8 @@ export default function CurrentOrderScreen() {
   const [headerHeight, setHeaderHeight] = useState(0);
   /** Идёт отказ от заказа — гасим кнопку, чтобы не нажали дважды. */
   const [releasing, setReleasing] = useState(false);
+  /** Идёт запрос защищённого звонка Биржи — защита от двойного нажатия. */
+  const [callingBridge, setCallingBridge] = useState(false);
   const queryClient = useQueryClient();
   const confirm = useConfirm();
   const notify = useNotify();
@@ -665,17 +679,26 @@ export default function CurrentOrderScreen() {
   const askWhomToCall = useCallback(async () => {
     if (!order) return;
     const dispatcherPhone = order.dispatcherPhone;
-    const clientPhone = order.clientPhone;
+    const isMaskedExchange = Boolean(order.exchangeMaskedContact || order.isExchangeOrder);
+    // При маскировании контакта Биржи сырой номер клиента запрещён к использованию.
+    const clientPhone = isMaskedExchange ? null : order.clientPhone;
 
     const choice = await askDialog({
       title: 'Кому позвонить?',
       actions: [
-        {
-          label: 'Клиенту',
-          icon: 'person-outline',
-          disabled: !clientPhone,
-          hint: 'Телефон скрыт настройками заказа — используйте чат',
-        },
+        isMaskedExchange
+          ? {
+              label: callingBridge ? 'Соединяем…' : 'Клиенту',
+              icon: 'shield-checkmark-outline',
+              disabled: callingBridge,
+              hint: 'Соединение через защищённый номер службы',
+            }
+          : {
+              label: 'Клиенту',
+              icon: 'person-outline',
+              disabled: !clientPhone,
+              hint: 'Телефон скрыт настройками заказа — используйте чат',
+            },
         {
           label: 'Диспетчеру',
           icon: 'headset-outline',
@@ -686,9 +709,38 @@ export default function CurrentOrderScreen() {
       ],
     });
 
-    if (choice === 0 && clientPhone) call(clientPhone);
-    else if (choice === 1 && dispatcherPhone) call(dispatcherPhone);
-  }, [askDialog, order]);
+    if (choice === 0) {
+      if (isMaskedExchange) {
+        haptics.tap();
+        setCallingBridge(true);
+        try {
+          const result = await executeExchangeCall(order.id, {
+            requestBridge: requestExchangeCall,
+            openUrl: (url) => Linking.openURL(url),
+          });
+          if (result.kind === 'callback_connecting') {
+            await notify('Защищённый звонок', result.message);
+          } else if (result.kind === 'chat_only') {
+            await notify('Связь через чат', result.message);
+          }
+        } catch (err) {
+          driverLogger.warn('Exchange call bridge failed', {
+            screen: 'current',
+            action: 'exchange_call_error',
+            orderId: order.id,
+            message: err instanceof Error ? err.message : String(err),
+          });
+          await notify('Связь через чат', 'Связь доступна только в чате заказа');
+        } finally {
+          setCallingBridge(false);
+        }
+        return;
+      }
+      if (clientPhone) call(clientPhone);
+    } else if (choice === 1 && dispatcherPhone) {
+      call(dispatcherPhone);
+    }
+  }, [askDialog, callingBridge, notify, order]);
 
   // ─── Состояния без заказа ────────────────────────────────────────────
 
@@ -782,6 +834,11 @@ export default function CurrentOrderScreen() {
 
   const currencySymbol = order.currencySymbol ?? profile?.currencySymbol ?? '₽';
   const minorUnitDecimals = order.minorUnitDecimals ?? profile?.minorUnitDecimals ?? 0;
+  const isExchange = Boolean(order.isExchangeOrder);
+  const isMaskedExchange = Boolean(order.exchangeMaskedContact || isExchange);
+  const exchangeEcon = isExchange
+    ? formatExchangeEconomics(order, currencySymbol, minorUnitDecimals)
+    : null;
   const displayPrice = order.agreedPrice ?? order.finalPrice ?? order.estimatedPrice;
 
   /**
@@ -1505,6 +1562,24 @@ export default function CurrentOrderScreen() {
                     )}
                   />
                 )}
+              {isExchange && (
+                <DetailRow
+                  label="Источник"
+                  value={formatExchangeBlindHeader(order)}
+                />
+              )}
+              {exchangeEcon?.subsidyBreakdownText && (
+                <DetailRow label="Расчёт" value={exchangeEcon.subsidyBreakdownText} />
+              )}
+              {exchangeEcon && exchangeEcon.agentFee > 0 && (
+                <DetailRow
+                  label="Агентские"
+                  value={`-${formatMoney(exchangeEcon.agentFee, currencySymbol, minorUnitDecimals)}`}
+                />
+              )}
+              {isMaskedExchange && (
+                <DetailRow label="Телефон клиента" value={EXCHANGE_HIDDEN_PHONE_LABEL} />
+              )}
               {order.estimatedKm != null && (
                 <DetailRow label="Расстояние" value={formatDistance(order.estimatedKm)} />
               )}
@@ -1524,7 +1599,9 @@ export default function CurrentOrderScreen() {
                 />
               )}
               {order.tariffName && <DetailRow label="Тариф" value={order.tariffName} />}
-              {order.serviceName && <DetailRow label="Служба" value={order.serviceName} />}
+              {!isExchange && order.serviceName && (
+                <DetailRow label="Служба" value={order.serviceName} />
+              )}
               {order.assignedAt && (
                 <DetailRow label="Назначен" value={formatTime(order.assignedAt)} />
               )}

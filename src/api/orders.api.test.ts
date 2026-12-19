@@ -32,6 +32,7 @@ vi.mock('@/services/logger.service', () => ({
 import {
   getBiddingOrders,
   placeOrUpdateBid,
+  requestExchangeCall,
   withdrawBid,
 } from '@/api/orders.api';
 
@@ -179,5 +180,43 @@ describe('orders.api — торги (HQ-025)', () => {
     expect(apiDeleteMock).toHaveBeenCalledWith('driver/orders/ord-1/bids/bid-1');
     expect(res.bidId).toBe('bid-1');
     expect(res.activeBidsCount).toBe(0);
+  });
+});
+
+describe('orders.api — Биржа заказов (HQ-024)', () => {
+  beforeEach(() => {
+    apiPostMock.mockReset();
+    loggerErrorMock.mockReset();
+  });
+
+  it('requestExchangeCall вызывает POST driver/orders/:id/exchange-call с retry=0', async () => {
+    apiPostMock.mockResolvedValue({
+      success: true,
+      mode: 'did_pin',
+      bridgeId: 'br-10',
+      virtualDid: '+74951112233',
+      pinCode: '9042',
+      status: 'ready',
+    });
+
+    const res = await requestExchangeCall('exch-ord-1');
+
+    expect(apiPostMock).toHaveBeenCalledWith(
+      'driver/orders/exch-ord-1/exchange-call',
+      {},
+      { retry: 0 },
+    );
+    expect(res.mode).toBe('did_pin');
+    expect(res.virtualDid).toBe('+74951112233');
+    expect(res.pinCode).toBe('9042');
+  });
+
+  it('requestExchangeCall отклоняет невалидный ответ без fallback на телефон', async () => {
+    apiPostMock.mockResolvedValue({ mode: 'unknown_mode' });
+
+    await expect(requestExchangeCall('exch-ord-2')).rejects.toThrow(
+      'Связь доступна только в чате заказа',
+    );
+    expect(loggerErrorMock).toHaveBeenCalledOnce();
   });
 });

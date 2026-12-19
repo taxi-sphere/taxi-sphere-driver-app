@@ -27,6 +27,11 @@ import { memo } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { formatDistance, formatMoney, formatScheduledAt } from '@/lib/utils';
+import {
+  exchangeTrustDotColor,
+  formatExchangeBlindHeader,
+  formatExchangeEconomics,
+} from '@/lib/exchange';
 import { icon as iconTokens, spacing, useTheme, useThemedStyles, type Theme } from '@/lib/theme';
 import {
   AppText,
@@ -75,11 +80,18 @@ export const OrderCard = memo(function OrderCard({
 }: OrderCardProps) {
   const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
+  const isExchange = Boolean(order.isExchangeOrder);
+  const exchangeEcon = isExchange
+    ? formatExchangeEconomics(order, fallbackCurrencySymbol, fallbackMinorUnitDecimals)
+    : null;
+  const exchangeHeader = isExchange ? formatExchangeBlindHeader(order) : null;
   const displayPrice =
     order.agreedPrice ?? order.finalPrice ?? order.clientOfferedPrice ?? order.estimatedPrice;
   const currencySymbol = order.currencySymbol ?? fallbackCurrencySymbol;
   const minorUnitDecimals = order.minorUnitDecimals ?? fallbackMinorUnitDecimals;
-  const priceText = formatMoney(displayPrice, currencySymbol, minorUnitDecimals);
+  const priceText = exchangeEcon
+    ? exchangeEcon.netPayoutText
+    : formatMoney(displayPrice, currencySymbol, minorUnitDecimals);
 
   /**
    * КОММЕНТАРИИ К ТОЧКАМ — В СПИСКЕ, А НЕ ТОЛЬКО ПОСЛЕ ПРИНЯТИЯ (1.5.51).
@@ -138,6 +150,37 @@ export const OrderCard = memo(function OrderCard({
           </AppText>
         </View>
 
+        {/* Слепая биржа (HQ-024): нейтральная строка без названия чужой службы и пастельных плашек */}
+        {exchangeHeader ? (
+          <View style={styles.exchangeRow} testID={`exchange-blind-label-${order.id}`}>
+            <View
+              style={[
+                styles.exchangeDot,
+                { backgroundColor: exchangeTrustDotColor(order.exchangeSenderTrust) },
+              ]}
+            />
+            <AppText variant="caption" tone="secondary" weight="600" numberOfLines={1} style={styles.exchangeText}>
+              {exchangeHeader}
+            </AppText>
+          </View>
+        ) : null}
+
+        {/* Прозрачная экономика Биржи: разбивка доплаты, чистая выплата после агентских и ставка за км */}
+        {exchangeEcon && (exchangeEcon.subsidyBreakdownText || exchangeEcon.metaLineText) ? (
+          <View style={styles.exchangeEcon} testID={`exchange-economics-${order.id}`}>
+            {exchangeEcon.subsidyBreakdownText ? (
+              <AppText variant="caption" tone="secondary">
+                {exchangeEcon.subsidyBreakdownText}
+              </AppText>
+            ) : null}
+            {exchangeEcon.metaLineText ? (
+              <AppText variant="caption" tone="muted">
+                {exchangeEcon.metaLineText}
+              </AppText>
+            ) : null}
+          </View>
+        ) : null}
+
         {/* Город — серой строкой над адресами и ТОЛЬКО чужой: внутри своего
             он был бы шумом в каждой карточке, а межгород водитель обязан
             увидеть до того, как возьмёт заказ. */}
@@ -191,10 +234,10 @@ export const OrderCard = memo(function OrderCard({
           )}
         </View>
 
-        {(order.tariffName || order.paymentMethod || order.options?.length || order.isHot) && (
+        {(order.tariffName || (!isExchange && order.paymentMethod) || order.options?.length || order.isHot) && (
           <View style={styles.tags}>
             {order.tariffName ? <Badge tone="neutral">{order.tariffName}</Badge> : null}
-            {order.paymentMethod ? (
+            {!isExchange && order.paymentMethod ? (
               <Badge tone={order.paymentMethod === 'cash' ? 'success' : 'info'}>
                 {PAYMENT_LABEL[order.paymentMethod] ?? order.paymentMethod}
               </Badge>
@@ -228,6 +271,10 @@ const createStyles = (_t: Theme) =>
     head: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
     headLeft: { gap: spacing.xs, alignItems: 'flex-start' },
     timeBadge: { marginTop: 2 },
+    exchangeRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+    exchangeDot: { width: 6, height: 6, borderRadius: 3 },
+    exchangeText: { flex: 1 },
+    exchangeEcon: { gap: 2 },
     city: { marginTop: spacing.sm },
     route: { marginTop: spacing.xs },
     comment: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.xs, marginTop: spacing.xs },
