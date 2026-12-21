@@ -26,6 +26,8 @@ import { spring } from '@/lib/design/motion';
 
 export type ButtonVariant =
   | 'primary'
+  /** Фирменный акцент Taxi Sphere (жёлтый фон + тёмный текст #0F172A). */
+  | 'brand'
   | 'secondary'
   | 'success'
   | 'danger'
@@ -88,6 +90,7 @@ export function Button({
 
   const fills: Record<ButtonVariant, string> = {
     primary: colors.primary,
+    brand: '#FACC15',
     secondary: colors.surfaceSunken,
     success: colors.success,
     danger: colors.danger,
@@ -97,6 +100,7 @@ export function Button({
   };
   const labels: Record<ButtonVariant, string> = {
     primary: colors.textInverse,
+    brand: '#0F172A',
     secondary: colors.textPrimary,
     success: colors.textInverse,
     danger: colors.textInverse,

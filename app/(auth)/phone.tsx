@@ -15,15 +15,15 @@
  *
  *   Форматирование по мере ввода сознательно НЕ делается — см. комментарий
  *   у самого поля.
- *   v1.5.17: экран переделан. Это первое, что видит водитель, и выглядел
- *   он как форма из технического задания: белый лист, чёрный заголовок
- *   «Taxi Sphere» обычным текстом, два поля. Теперь сверху фирменный блок с
- *   градиентом и знаком, форма — карточкой на подложке, поля крупные.
+ *   v1.5.17: экран переделан. Это первое, что видит водитель — форма вынесена
+ *   карточкой на подложке, поля крупные.
+ *   v1.7.1: убрана градиентная шапка с шаблонной иконкой; вместо неё —
+ *   компактный фирменный знак Taxi Sphere и контрастность >= 4.5:1 во всех полях.
  *   Логика входа и разбор номера не менялись.
  *
- * @dependencies: useAuth, expo-router, @/lib/utils, @/lib/theme, @/components/ui
+ * @dependencies: useAuth, expo-router, react-native-svg, @/lib/utils, @/lib/theme, @/components/ui
  * @created: 2026-03-12 18:00:00
- * @updated: 2026-09-01 (v1.5.17 — редизайн)
+ * @updated: 2026-12-21 (v1.7.1 — фирменная шапка без градиента)
  */
 
 import { useState } from 'react';
@@ -38,6 +38,7 @@ import {
   } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
+import Svg, { Circle, Rect } from 'react-native-svg';
 import { useLogin } from '@/hooks/useAuth';
 import { useSettingsStore } from '@/stores/settings.store';
 import { formatPhoneInput, isPhoneComplete, normalizePhone } from '@/lib/utils';
@@ -48,19 +49,52 @@ import {
   radius,
   spacing,
   text,
-  touch,
   useTheme,
   useThemedStyles,
   type Theme,
 } from '@/lib/theme';
-import { AppText, Button, FadeIn, Gradient, Screen, Surface, useNotify } from '@/components/ui';
+import { AppText, Button, FadeIn, Screen, Surface, useNotify } from '@/components/ui';
 import { ServicePickerModal } from '@/components/ServicePickerModal';
 
+const BRAND_GRAPHITE = '#0F172A';
+const BRAND_YELLOW = '#FACC15';
+const BRAND_EDGE = '#334155';
+
+/** Фирменный геометрический знак Taxi Sphere (сфера + шашки), единый для обеих тем. */
+function TaxiSphereMark({ size = 44 }: { size?: number }) {
+  return (
+    <Svg
+      width={size}
+      height={size}
+      viewBox="0 0 48 48"
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+    >
+      <Rect
+        x={0.75}
+        y={0.75}
+        width={46.5}
+        height={46.5}
+        rx={12}
+        fill={BRAND_GRAPHITE}
+        stroke={BRAND_EDGE}
+        strokeWidth={1.5}
+      />
+      <Circle cx={24} cy={24} r={14.5} stroke={BRAND_YELLOW} strokeWidth={2.6} fill="none" />
+      <Rect x={15.6} y={18.6} width={4.8} height={4.8} rx={1} fill={BRAND_YELLOW} />
+      <Rect x={21.6} y={18.6} width={4.8} height={4.8} rx={1} fill={BRAND_YELLOW} />
+      <Rect x={27.6} y={18.6} width={4.8} height={4.8} rx={1} fill={BRAND_YELLOW} />
+      <Rect x={18.6} y={24.6} width={4.8} height={4.8} rx={1} fill={BRAND_YELLOW} />
+      <Rect x={24.6} y={24.6} width={4.8} height={4.8} rx={1} fill={BRAND_YELLOW} />
+    </Svg>
+  );
+}
 
 export default function LoginScreen() {
   const notify = useNotify();
-  const { colors } = useTheme();
+  const { colors, isDark } = useTheme();
   const styles = useThemedStyles(createStyles);
+  const placeholderColor = isDark ? colors.textMuted : colors.textSecondary;
   const { serverUrl, serviceName, serviceCity, lastPhone } = useSettingsStore();
   const [phone, setPhone] = useState(() => formatPhoneInput(lastPhone));
   const [password, setPassword] = useState('');
@@ -119,57 +153,64 @@ export default function LoginScreen() {
           bounces={false}
         >
           <FadeIn>
-            <Gradient radius={radius.xxl} style={styles.hero}>
-              <View style={styles.mark}>
-                <Ionicons name="car-sport" size={iconTokens.xl} color="#ffffff" />
+            <View style={styles.brandHeader}>
+              <TaxiSphereMark size={44} />
+              <View style={styles.brandText}>
+                <AppText variant="title" style={styles.brandTitle}>
+                  Такси Сфера
+                </AppText>
+                <AppText variant="label" tone="secondary">
+                  Для водителей
+                </AppText>
               </View>
-              <AppText variant="title" style={styles.heroTitle}>
-                Taxi Sphere
-              </AppText>
-              <AppText variant="label" style={styles.heroSubtitle}>
-                Приложение водителя
-              </AppText>
-            </Gradient>
+            </View>
           </FadeIn>
 
           <FadeIn delay={90}>
             <Surface level={1} style={styles.form}>
-              {serviceConfigured && serviceLabel ? (
-                <View style={styles.selectedServiceRow}>
+              <View style={styles.field}>
+                <AppText variant="label" tone="secondary">
+                  Служба такси
+                </AppText>
+                <Pressable
+                  onPress={() => openPicker('catalog')}
+                  style={({ pressed }) => [
+                    styles.serviceRow,
+                    !serviceConfigured && styles.serviceRowEmpty,
+                    pressed && styles.serviceRowPressed,
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    serviceConfigured && serviceLabel
+                      ? `Служба такси: ${serviceLabel}. Нажмите, чтобы сменить`
+                      : 'Выбрать службу такси из списка'
+                  }
+                >
                   <Ionicons
                     name="business-outline"
                     size={iconTokens.md}
-                    color={colors.primary}
+                    color={colors.textSecondary}
                   />
                   <AppText
-                    variant="labelStrong"
-                    style={styles.selectedServiceText}
+                    variant={serviceConfigured ? 'labelStrong' : 'bodyStrong'}
+                    style={styles.serviceText}
                     numberOfLines={1}
                   >
-                    {serviceLabel}
+                    {serviceConfigured && serviceLabel ? serviceLabel : 'Выбрать из списка'}
                   </AppText>
-                  <Pressable
-                    onPress={() => openPicker('catalog')}
-                    hitSlop={spacing.sm}
-                    accessibilityRole="button"
-                    accessibilityLabel="Сменить службу"
-                  >
-                    <AppText variant="label" tone="brand">
+                  {serviceConfigured && serviceLabel ? (
+                    <AppText variant="labelStrong" tone="secondary">
                       Сменить
                     </AppText>
-                  </Pressable>
-                </View>
-              ) : (
-                <Button
-                  onPress={() => openPicker('catalog')}
-                  variant="outline"
-                  size="md"
-                  icon="business-outline"
-                  fullWidth
-                >
-                  Выбрать службу такси
-                </Button>
-              )}
+                  ) : (
+                    <Ionicons
+                      name="chevron-forward"
+                      size={iconTokens.md}
+                      color={colors.textSecondary}
+                    />
+                  )}
+                </Pressable>
+              </View>
 
               <View style={styles.field}>
                 <AppText variant="label" tone="secondary">
@@ -189,8 +230,10 @@ export default function LoginScreen() {
                   // нативно, а номер приводится к единому виду при отправке.
                   onChangeText={setPhone}
                   placeholder="+7 900 000 00 00"
-                  placeholderTextColor={colors.textMuted}
+                  placeholderTextColor={placeholderColor}
                   keyboardType="phone-pad"
+                  autoComplete="tel"
+                  textContentType="telephoneNumber"
                   maxLength={20}
                   autoFocus={serviceConfigured}
                   editable={!login.isPending}
@@ -208,10 +251,12 @@ export default function LoginScreen() {
                     value={password}
                     onChangeText={setPassword}
                     placeholder="Введите пароль"
-                    placeholderTextColor={colors.textMuted}
+                    placeholderTextColor={placeholderColor}
                     secureTextEntry={!showPassword}
                     autoCapitalize="none"
                     autoCorrect={false}
+                    autoComplete="password"
+                    textContentType="password"
                     editable={!login.isPending}
                     onSubmitEditing={handleLogin}
                     returnKeyType="go"
@@ -227,7 +272,7 @@ export default function LoginScreen() {
                     <Ionicons
                       name={showPassword ? 'eye-off-outline' : 'eye-outline'}
                       size={iconTokens.lg}
-                      color={colors.textMuted}
+                      color={colors.textSecondary}
                     />
                   </Pressable>
                 </View>
@@ -238,6 +283,7 @@ export default function LoginScreen() {
                   haptics.tap();
                   handleLogin();
                 }}
+                variant="brand"
                 size="lg"
                 fullWidth
                 loading={login.isPending}
@@ -261,7 +307,7 @@ export default function LoginScreen() {
               Подключиться по коду или адресу
             </Button>
 
-            <AppText variant="caption" tone="muted" center>
+            <AppText variant="caption" tone="secondary" center>
               v{Constants.expoConfig?.version ?? '?'}
             </AppText>
           </FadeIn>
@@ -284,43 +330,41 @@ const createStyles = (t: Theme) =>
       flexGrow: 1,
       justifyContent: 'center',
       padding: spacing.xl,
-      gap: spacing.xl,
+      gap: spacing.lg,
     },
 
-    hero: {
+    brandHeader: {
+      flexDirection: 'row',
       alignItems: 'center',
-      paddingVertical: spacing.xxxl,
-      paddingHorizontal: spacing.xl,
-      gap: spacing.xs,
+      gap: spacing.md,
+      paddingHorizontal: spacing.xs,
     },
-    mark: {
-      width: 72,
-      height: 72,
-      borderRadius: 36,
-      backgroundColor: 'rgba(255, 255, 255, 0.18)',
-      borderWidth: 1.5,
-      borderColor: 'rgba(255, 255, 255, 0.32)',
-      alignItems: 'center',
-      justifyContent: 'center',
-      marginBottom: spacing.md,
+    brandText: {
+      gap: 2,
     },
-    // Поверх градиента — белый при любой теме.
-    heroTitle: { color: '#ffffff' },
-    heroSubtitle: { color: 'rgba(255, 255, 255, 0.8)' },
+    brandTitle: {
+      letterSpacing: -0.3,
+    },
 
     form: { gap: spacing.lg },
-    selectedServiceRow: {
+    serviceRow: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: spacing.sm,
-      minHeight: touch.min,
-      paddingHorizontal: spacing.md,
+      minHeight: 54,
+      paddingHorizontal: spacing.lg,
       borderRadius: radius.md,
       borderWidth: 1,
       borderColor: t.colors.border,
       backgroundColor: t.colors.surfaceSunken,
     },
-    selectedServiceText: {
+    serviceRowEmpty: {
+      borderColor: t.colors.borderStrong,
+    },
+    serviceRowPressed: {
+      opacity: 0.78,
+    },
+    serviceText: {
       flex: 1,
     },
     field: { gap: spacing.sm },
