@@ -12,6 +12,7 @@
  */
 
 import { apiGet } from './client';
+import { balanceTransactionsResponseSchema } from '@/schemas/balance.schema';
 import type {
   BalanceTransactionType,
   BalanceTransactionsResponse,
@@ -37,7 +38,7 @@ export async function fetchBalanceTransactions(
 
   const qs = search.toString();
   const path = `driver/balance-transactions${qs ? `?${qs}` : ''}`;
-  // Сервер возвращает { success, data: {...} } — разворачиваем .data
-  const res = await apiGet<{ success: boolean; data: BalanceTransactionsResponse }>(path);
-  return res.data;
+  // Сервер возвращает { success, data: {...} } — разворачиваем .data и валидируем мягкой схемой
+  const res = await apiGet<{ success?: boolean; data: unknown }>(path);
+  return balanceTransactionsResponseSchema.parse(res.data);
 }

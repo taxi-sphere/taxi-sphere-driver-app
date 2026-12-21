@@ -31,6 +31,9 @@ export interface BalanceTransaction {
 
 export interface BalanceTransactionsResponse {
   currentBalance: number;
+  withdrawableBalance?: number | null;
+  commissionOnlyBonus?: number | null;
+  pendingPayoutsAmount?: number | null;
   currency?: string | null;
   currencySymbol?: string | null;
   minorUnitDecimals?: number | null;

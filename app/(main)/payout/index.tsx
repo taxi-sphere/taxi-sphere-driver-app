@@ -22,6 +22,7 @@ import { Stack, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { usePayoutData, useCreatePayout } from '@/hooks/usePayout';
 import { useDriverProfile } from '@/hooks/useDriverProfile';
+import { resolveBalanceBreakdown } from '@/schemas/balance.schema';
 import { formatDate, formatMoney } from '@/lib/utils';
 import { haptics } from '@/lib/haptics';
 import {
@@ -74,7 +75,13 @@ export default function PayoutScreen() {
   const [amountText, setAmountText] = useState('');
   const [requisites, setRequisites] = useState('');
 
-  const balance = data?.balance ?? 0;
+  const breakdown = resolveBalanceBreakdown({
+    balance: data?.balance ?? 0,
+    withdrawableBalance: data?.withdrawableBalance,
+    commissionOnlyBonus: data?.commissionOnlyBonus,
+    pendingPayoutsAmount: data?.pendingPayoutsAmount,
+  });
+  const maxWithdrawable = breakdown.withdrawableBalance;
   // `?? []` в теле компонента создавал новый массив на каждый рендер, и
   // useMemo ниже пересчитывался всегда — то есть не был мемоизацией.
   const methods = useMemo(() => data?.methods ?? [], [data?.methods]);
@@ -89,7 +96,8 @@ export default function PayoutScreen() {
 
   const problem = validate({
     amount,
-    balance,
+    balance: maxWithdrawable,
+    hasBreakdown: breakdown.hasBreakdown,
     method,
     requisites,
     currencySymbol,
@@ -176,9 +184,40 @@ export default function PayoutScreen() {
             <AppText variant="overline" tone="muted">
               Доступно к выводу
             </AppText>
-            <AppText variant="display" tone={balance > 0 ? 'success' : 'muted'}>
-              {formatMoney(balance, currencySymbol, minorUnitDecimals)}
+            <AppText
+              variant="display"
+              tone={maxWithdrawable > 0 ? 'success' : 'muted'}
+              style={styles.tabular}
+            >
+              {formatMoney(maxWithdrawable, currencySymbol, minorUnitDecimals)}
             </AppText>
+            {breakdown.hasBreakdown && (
+              <>
+                <Divider style={styles.breakdownDivider} />
+                <View style={styles.breakdownList}>
+                  {breakdown.pendingPayoutsAmount > 0 && (
+                    <BreakdownRow
+                      label="В обработке (заявки):"
+                      value={formatMoney(
+                        breakdown.pendingPayoutsAmount,
+                        currencySymbol,
+                        minorUnitDecimals,
+                      )}
+                    />
+                  )}
+                  {breakdown.commissionOnlyBonus > 0 && (
+                    <BreakdownRow
+                      label="Только на оплату комиссии:"
+                      value={formatMoney(
+                        breakdown.commissionOnlyBonus,
+                        currencySymbol,
+                        minorUnitDecimals,
+                      )}
+                    />
+                  )}
+                </View>
+              </>
+            )}
           </Surface>
 
           <View style={styles.section}>
@@ -216,7 +255,7 @@ export default function PayoutScreen() {
 
             {/* Быстрый выбор: чаще всего выводят всё или круглую сумму. */}
             <View style={styles.quickAmounts}>
-              {quickAmounts(balance, method).map((value) => (
+              {quickAmounts(maxWithdrawable, method).map((value) => (
                 <ScalePress
                   key={value}
                   onPress={() => {
@@ -226,7 +265,7 @@ export default function PayoutScreen() {
                   accessibilityLabel={`Сумма ${value}`}
                 >
                   <View style={styles.quickChip}>
-                    <AppText variant="label" weight="700" tone="brand">
+                    <AppText variant="label" weight="700" tone="brand" style={styles.tabular}>
                       {formatMoney(value, currencySymbol, minorUnitDecimals)}
                     </AppText>
                   </View>
@@ -313,16 +352,21 @@ export default function PayoutScreen() {
 function validate(params: {
   amount: number;
   balance: number;
+  hasBreakdown: boolean;
   method: PayoutMethod | null;
   requisites: string;
   currencySymbol?: string | null;
   minorUnitDecimals?: number | null;
 }): string | null {
-  const { amount, balance, method, requisites, currencySymbol, minorUnitDecimals } = params;
+  const { amount, balance, hasBreakdown, method, requisites, currencySymbol, minorUnitDecimals } =
+    params;
   if (!method) return 'Выберите способ вывода';
   if (amount <= 0) return 'Введите сумму';
   if (amount > balance) {
-    return `На балансе только ${formatMoney(balance, currencySymbol, minorUnitDecimals)}`;
+    const formatted = formatMoney(balance, currencySymbol, minorUnitDecimals);
+    return hasBreakdown
+      ? `К выводу доступно только ${formatted}`
+      : `На балансе только ${formatted}`;
   }
   if (amount < method.minAmount) {
     return `Минимальная сумма — ${formatMoney(method.minAmount, currencySymbol, minorUnitDecimals)}`;
@@ -386,6 +430,21 @@ function MethodRow({
   );
 }
 
+function BreakdownRow({ label, value }: { label: string; value: string }) {
+  const styles = useThemedStyles(createStyles);
+
+  return (
+    <View style={styles.breakdownRow}>
+      <AppText variant="label" tone="secondary" style={styles.breakdownLabel}>
+        {label}
+      </AppText>
+      <AppText variant="labelStrong" style={styles.tabular}>
+        {value}
+      </AppText>
+    </View>
+  );
+}
+
 function PreviewRow({
   label,
   value,
@@ -402,7 +461,11 @@ function PreviewRow({
       <AppText variant="body" tone={strong ? 'primary' : 'muted'}>
         {label}
       </AppText>
-      <AppText variant={strong ? 'subheading' : 'body'} tone={strong ? 'success' : 'primary'}>
+      <AppText
+        variant={strong ? 'subheading' : 'body'}
+        tone={strong ? 'success' : 'primary'}
+        style={styles.tabular}
+      >
         {value}
       </AppText>
     </View>
@@ -424,7 +487,7 @@ function RequestRow({
   return (
     <Surface level={1} style={styles.request}>
       <View style={styles.flex}>
-        <AppText variant="bodyStrong">
+        <AppText variant="bodyStrong" style={styles.tabular}>
           {formatMoney(request.netAmount, currencySymbol, minorUnitDecimals)}
         </AppText>
         <AppText variant="caption" tone="muted">
@@ -441,6 +504,16 @@ const createStyles = (t: Theme) =>
     flex: { flex: 1 },
     content: { padding: spacing.lg, gap: spacing.lg, paddingBottom: spacing.xxxl },
     balance: { alignItems: 'center', gap: spacing.xs },
+    breakdownDivider: { width: '100%', marginTop: spacing.sm },
+    breakdownList: { width: '100%', gap: spacing.xs, paddingTop: spacing.xs },
+    breakdownRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      gap: spacing.md,
+    },
+    breakdownLabel: { flexShrink: 1 },
+    tabular: { fontVariant: ['tabular-nums'] },
     section: { gap: spacing.sm },
     input: {
       height: 52,

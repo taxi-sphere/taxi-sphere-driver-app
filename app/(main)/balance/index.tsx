@@ -23,6 +23,7 @@ import { Stack } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useBalanceTransactions } from '@/hooks/useBalanceTransactions';
 import { useDriverProfile } from '@/hooks/useDriverProfile';
+import { resolveBalanceBreakdown } from '@/schemas/balance.schema';
 import { formatMoney } from '@/lib/utils';
 import { haptics } from '@/lib/haptics';
 import {
@@ -100,9 +101,16 @@ export default function BalanceHistoryScreen() {
     [data],
   );
   const { data: profile } = useDriverProfile();
-  const currencySymbol = data?.pages[0]?.currencySymbol ?? profile?.currencySymbol;
-  const minorUnitDecimals = data?.pages[0]?.minorUnitDecimals ?? profile?.minorUnitDecimals;
-  const currentBalance = data?.pages[0]?.currentBalance ?? 0;
+  const firstPage = data?.pages[0];
+  const currencySymbol = firstPage?.currencySymbol ?? profile?.currencySymbol;
+  const minorUnitDecimals = firstPage?.minorUnitDecimals ?? profile?.minorUnitDecimals;
+  const currentBalance = firstPage?.currentBalance ?? 0;
+  const breakdown = resolveBalanceBreakdown({
+    balance: currentBalance,
+    withdrawableBalance: firstPage?.withdrawableBalance,
+    commissionOnlyBonus: firstPage?.commissionOnlyBonus,
+    pendingPayoutsAmount: firstPage?.pendingPayoutsAmount,
+  });
 
   // Группируем транзакции по датам для заголовков («Сегодня», «Вчера», дата)
   const sections = useMemo(() => groupByDate(items), [items]);
@@ -124,6 +132,38 @@ export default function BalanceHistoryScreen() {
         <AppText variant="display" style={styles.balanceAmount}>
           {formatMoney(currentBalance, currencySymbol, minorUnitDecimals)}
         </AppText>
+        {breakdown.hasBreakdown && (
+          <View style={styles.breakdown}>
+            <View style={styles.breakdownRow}>
+              <AppText variant="label" style={styles.breakdownLabel}>
+                Доступно к выводу:
+              </AppText>
+              <AppText variant="labelStrong" style={styles.breakdownValue}>
+                {formatMoney(breakdown.withdrawableBalance, currencySymbol, minorUnitDecimals)}
+              </AppText>
+            </View>
+            {breakdown.pendingPayoutsAmount > 0 && (
+              <View style={styles.breakdownRow}>
+                <AppText variant="label" style={styles.breakdownLabel}>
+                  В обработке (заявки):
+                </AppText>
+                <AppText variant="labelStrong" style={styles.breakdownValue}>
+                  {formatMoney(breakdown.pendingPayoutsAmount, currencySymbol, minorUnitDecimals)}
+                </AppText>
+              </View>
+            )}
+            {breakdown.commissionOnlyBonus > 0 && (
+              <View style={styles.breakdownRow}>
+                <AppText variant="label" style={styles.breakdownLabel}>
+                  Только на оплату комиссии:
+                </AppText>
+                <AppText variant="labelStrong" style={styles.breakdownValue}>
+                  {formatMoney(breakdown.commissionOnlyBonus, currencySymbol, minorUnitDecimals)}
+                </AppText>
+              </View>
+            )}
+          </View>
+        )}
       </Gradient>
 
       {/* Фильтры по типу */}
@@ -317,7 +357,7 @@ function TransactionCard({
           {time} · Баланс: {formatMoney(tx.balanceAfter, currencySymbol, minorUnitDecimals)}
         </AppText>
       </View>
-      <AppText variant="subheading" tone={isIncome ? 'success' : 'danger'}>
+      <AppText variant="subheading" tone={isIncome ? 'success' : 'danger'} style={styles.txAmount}>
         {isIncome ? '+' : ''}
         {formatMoney(tx.amount, currencySymbol, minorUnitDecimals)}
       </AppText>
@@ -336,7 +376,23 @@ const createStyles = (t: Theme) =>
     },
     // Поверх градиента текст всегда белый, независимо от темы.
     balanceLabel: { color: 'rgba(255, 255, 255, 0.8)', marginBottom: spacing.xs },
-    balanceAmount: { color: '#ffffff' },
+    balanceAmount: { color: '#ffffff', fontVariant: ['tabular-nums'] },
+    breakdown: {
+      width: '100%',
+      marginTop: spacing.md,
+      paddingTop: spacing.md,
+      borderTopWidth: 1,
+      borderTopColor: 'rgba(255, 255, 255, 0.22)',
+      gap: spacing.xs,
+    },
+    breakdownRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      gap: spacing.md,
+    },
+    breakdownLabel: { color: 'rgba(255, 255, 255, 0.85)', flexShrink: 1 },
+    breakdownValue: { color: '#ffffff', fontVariant: ['tabular-nums'] },
 
     filtersWrap: {
       backgroundColor: t.colors.surface,
@@ -380,6 +436,7 @@ const createStyles = (t: Theme) =>
     },
     cardContent: { flex: 1, gap: 2 },
     cardMeta: { marginTop: 1 },
+    txAmount: { fontVariant: ['tabular-nums'] },
 
     centered: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: spacing.xxxl },
     footerLoader: { marginVertical: spacing.lg },
