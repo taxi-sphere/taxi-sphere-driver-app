@@ -46,6 +46,10 @@ export type ListSoundTone = 'soft' | 'double' | 'bell';
 
 interface SettingsState {
   serverUrl: string;
+  /** Название выбранной службы из каталога Discovery или deep-link (HQ-037B). */
+  serviceName: string | null;
+  /** Город выбранной службы из каталога Discovery или deep-link (HQ-037B). */
+  serviceCity: string | null;
   /**
    * Звуковой сигнал о новом заказе.
    *
@@ -134,6 +138,12 @@ interface SettingsState {
   exchangeFilters: ExchangeDriverFilters;
 
   setServerUrl: (url: string) => void;
+  setService: (service: {
+    serverUrl: string;
+    serviceName: string | null;
+    serviceCity: string | null;
+  }) => void;
+  clearService: () => void;
   setSoundEnabled: (enabled: boolean) => void;
   setSoundOrderCanceled: (enabled: boolean) => void;
   setSoundChatMessage: (enabled: boolean) => void;
@@ -160,6 +170,8 @@ export const useSettingsStore = create<SettingsState>()(
   persist(
     (set) => ({
       serverUrl: '',
+      serviceName: null,
+      serviceCity: null,
       soundEnabled: true,
       soundOrderCanceled: true,
       soundChatMessage: true,
@@ -186,7 +198,25 @@ export const useSettingsStore = create<SettingsState>()(
         allowedPaymentMethods: [...DEFAULT_EXCHANGE_FILTERS.allowedPaymentMethods],
       },
 
-      setServerUrl: (serverUrl) => set({ serverUrl }),
+      // Ручной ввод произвольного URL сбрасывает название и город предыдущей службы.
+      setServerUrl: (serverUrl) =>
+        set({
+          serverUrl: serverUrl.trim().replace(/\/+$/, ''),
+          serviceName: null,
+          serviceCity: null,
+        }),
+      setService: ({ serverUrl, serviceName, serviceCity }) =>
+        set({
+          serverUrl: serverUrl.trim().replace(/\/+$/, ''),
+          serviceName: serviceName?.trim() || null,
+          serviceCity: serviceCity?.trim() || null,
+        }),
+      clearService: () =>
+        set({
+          serverUrl: '',
+          serviceName: null,
+          serviceCity: null,
+        }),
       setSoundEnabled: (soundEnabled) => set({ soundEnabled }),
       setSoundOrderCanceled: (soundOrderCanceled) => set({ soundOrderCanceled }),
       setSoundChatMessage: (soundChatMessage) => set({ soundChatMessage }),
@@ -227,6 +257,22 @@ export const useSettingsStore = create<SettingsState>()(
     {
       name: 'ts-driver-settings',
       storage: createJSONStorage(() => AsyncStorage),
+      merge: (persisted, current) => {
+        const p = (persisted ?? {}) as Partial<SettingsState>;
+        return {
+          ...current,
+          ...p,
+          serverUrl: typeof p.serverUrl === 'string' ? p.serverUrl : current.serverUrl,
+          serviceName:
+            typeof p.serviceName === 'string' && p.serviceName.trim()
+              ? p.serviceName.trim()
+              : null,
+          serviceCity:
+            typeof p.serviceCity === 'string' && p.serviceCity.trim()
+              ? p.serviceCity.trim()
+              : null,
+        };
+      },
     },
   ),
 );

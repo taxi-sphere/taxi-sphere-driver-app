@@ -43,6 +43,7 @@ import { AppProviders } from '@/providers/AppProviders';
 import { ScheduledConfirmationWatcher } from '@/components/ScheduledConfirmationWatcher';
 import { OrderCanceledWatcher } from '@/components/OrderCanceledWatcher';
 import { OrderOfferWatcher } from '@/components/OrderOfferWatcher';
+import { ServiceConnectWatcher } from '@/components/ServiceConnectWatcher';
 import { useAuthStore } from '@/stores/auth.store';
 import { RootErrorBoundary } from '@/components/RootErrorBoundary';
 import { AppUpdateNotifier } from '@/components/AppUpdateNotifier';
@@ -134,6 +135,8 @@ export default function RootLayout() {
           {/* Отмена заказа: водителю говорят, что произошло, вместо того
               чтобы молча убрать заказ с экрана. */}
           <OrderCanceledWatcher />
+          {/* Автоподключение службы по deep-link `taxisphere-driver://connect`. */}
+          <ServiceConnectWatcher />
           <Stack
             screenOptions={{
               headerShown: false,

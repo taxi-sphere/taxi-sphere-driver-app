@@ -41,32 +41,48 @@ import Constants from 'expo-constants';
 import { useLogin } from '@/hooks/useAuth';
 import { useSettingsStore } from '@/stores/settings.store';
 import { formatPhoneInput, isPhoneComplete, normalizePhone } from '@/lib/utils';
+import { formatServiceLabel, hasConfiguredService } from '@/lib/service-discovery';
 import { haptics } from '@/lib/haptics';
 import {
   icon as iconTokens,
   radius,
   spacing,
   text,
+  touch,
   useTheme,
   useThemedStyles,
   type Theme,
 } from '@/lib/theme';
-import { AppText, Button, FadeIn, Gradient, Screen, Surface , useNotify } from '@/components/ui';
+import { AppText, Button, FadeIn, Gradient, Screen, Surface, useNotify } from '@/components/ui';
+import { ServicePickerModal } from '@/components/ServicePickerModal';
 
 
 export default function LoginScreen() {
   const notify = useNotify();
   const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
-  const { serverUrl, setServerUrl, lastPhone } = useSettingsStore();
+  const { serverUrl, serviceName, serviceCity, lastPhone } = useSettingsStore();
   const [phone, setPhone] = useState(() => formatPhoneInput(lastPhone));
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [showServerSettings, setShowServerSettings] = useState(false);
+  const [pickerVisible, setPickerVisible] = useState(false);
+  const [pickerInitialMode, setPickerInitialMode] = useState<'catalog' | 'manual'>('catalog');
   const login = useLogin();
-  const [serverInput, setServerInput] = useState(serverUrl);
+
+  const serviceConfigured = hasConfiguredService(serverUrl);
+  const serviceLabel = formatServiceLabel(serviceName, serviceCity, serverUrl);
+
+  const openPicker = (mode: 'catalog' | 'manual' = 'catalog') => {
+    haptics.tap();
+    setPickerInitialMode(mode);
+    setPickerVisible(true);
+  };
 
   const handleLogin = () => {
+    if (!serviceConfigured) {
+      openPicker('catalog');
+      return;
+    }
     if (!isPhoneComplete(phone)) {
       void notify(
         'Проверьте номер',
@@ -118,6 +134,43 @@ export default function LoginScreen() {
 
           <FadeIn delay={90}>
             <Surface level={1} style={styles.form}>
+              {serviceConfigured && serviceLabel ? (
+                <View style={styles.selectedServiceRow}>
+                  <Ionicons
+                    name="business-outline"
+                    size={iconTokens.md}
+                    color={colors.primary}
+                  />
+                  <AppText
+                    variant="labelStrong"
+                    style={styles.selectedServiceText}
+                    numberOfLines={1}
+                  >
+                    {serviceLabel}
+                  </AppText>
+                  <Pressable
+                    onPress={() => openPicker('catalog')}
+                    hitSlop={spacing.sm}
+                    accessibilityRole="button"
+                    accessibilityLabel="Сменить службу"
+                  >
+                    <AppText variant="label" tone="brand">
+                      Сменить
+                    </AppText>
+                  </Pressable>
+                </View>
+              ) : (
+                <Button
+                  onPress={() => openPicker('catalog')}
+                  variant="outline"
+                  size="md"
+                  icon="business-outline"
+                  fullWidth
+                >
+                  Выбрать службу такси
+                </Button>
+              )}
+
               <View style={styles.field}>
                 <AppText variant="label" tone="secondary">
                   Номер телефона
@@ -139,7 +192,7 @@ export default function LoginScreen() {
                   placeholderTextColor={colors.textMuted}
                   keyboardType="phone-pad"
                   maxLength={20}
-                  autoFocus
+                  autoFocus={serviceConfigured}
                   editable={!login.isPending}
                   accessibilityLabel="Номер телефона"
                 />
@@ -200,40 +253,13 @@ export default function LoginScreen() {
 
           <FadeIn delay={180} style={styles.footer}>
             <Button
-              onPress={() => setShowServerSettings(!showServerSettings)}
+              onPress={() => openPicker('manual')}
               variant="ghost"
               size="sm"
-              icon={showServerSettings ? 'chevron-up' : 'settings-outline'}
+              icon="key-outline"
             >
-              Настройки сервера
+              Подключиться по коду или адресу
             </Button>
-
-            {showServerSettings && (
-              <Surface level={1} style={styles.serverSection}>
-                <TextInput
-                  style={styles.input}
-                  value={serverInput}
-                  onChangeText={setServerInput}
-                  placeholder="https://taxitest1.appvault.pro"
-                  placeholderTextColor={colors.textMuted}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  keyboardType="url"
-                  accessibilityLabel="Адрес сервера"
-                />
-                <Button
-                  onPress={() => {
-                    const url = serverInput.trim().replace(/\/$/, '');
-                    setServerUrl(url);
-                    void notify('Сохранено', url || 'Автоопределение');
-                  }}
-                  variant="secondary"
-                  fullWidth
-                >
-                  Сохранить
-                </Button>
-              </Surface>
-            )}
 
             <AppText variant="caption" tone="muted" center>
               v{Constants.expoConfig?.version ?? '?'}
@@ -241,6 +267,12 @@ export default function LoginScreen() {
           </FadeIn>
         </ScrollView>
       </KeyboardAvoidingView>
+
+      <ServicePickerModal
+        visible={pickerVisible}
+        initialMode={pickerInitialMode}
+        onClose={() => setPickerVisible(false)}
+      />
     </Screen>
   );
 }
@@ -277,6 +309,20 @@ const createStyles = (t: Theme) =>
     heroSubtitle: { color: 'rgba(255, 255, 255, 0.8)' },
 
     form: { gap: spacing.lg },
+    selectedServiceRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      minHeight: touch.min,
+      paddingHorizontal: spacing.md,
+      borderRadius: radius.md,
+      borderWidth: 1,
+      borderColor: t.colors.border,
+      backgroundColor: t.colors.surfaceSunken,
+    },
+    selectedServiceText: {
+      flex: 1,
+    },
     field: { gap: spacing.sm },
     input: {
       height: 54,
@@ -301,5 +347,4 @@ const createStyles = (t: Theme) =>
     },
 
     footer: { gap: spacing.md, alignItems: 'center' },
-    serverSection: { width: '100%', gap: spacing.md },
   });

@@ -14,7 +14,7 @@
  * @created: 2026-09-10 (1.5.53)
  */
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, TextInput, View } from 'react-native';
 import { Stack } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -22,6 +22,11 @@ import Constants from 'expo-constants';
 import { useSettingsStore } from '@/stores/settings.store';
 import { useAppUpdate } from '@/hooks/useAppUpdate';
 import { useUpdateRequestStore } from '@/stores/update-request.store';
+import { resetSocketUrlCache } from '@/lib/constants';
+import {
+  formatServiceLabel,
+  resolveManualServerInput,
+} from '@/lib/service-discovery';
 import { usableChangelog } from '@/lib/utils';
 import { icon as iconTokens, useTheme, useThemedStyles } from '@/lib/theme';
 import {
@@ -32,6 +37,7 @@ import {
   useConfirm,
   useNotify,
 } from '@/components/ui';
+import { ServicePickerModal } from '@/components/ServicePickerModal';
 import {
   InfoRow,
   Section,
@@ -46,16 +52,46 @@ export default function ServerSettingsScreen() {
   const confirm = useConfirm();
   const notify = useNotify();
 
-  const { serverUrl, setServerUrl, betaChannel, setBetaChannel } = useSettingsStore();
+  const {
+    serverUrl,
+    serviceName,
+    serviceCity,
+    setServerUrl,
+    betaChannel,
+    setBetaChannel,
+  } = useSettingsStore();
   const { channel, latest, hasUpdate, checking, refresh } = useAppUpdate();
   const requestUpdate = useUpdateRequestStore((st) => st.request);
 
   const [serverInput, setServerInput] = useState(serverUrl);
+  const [pickerVisible, setPickerVisible] = useState(false);
+
+  useEffect(() => {
+    setServerInput(serverUrl);
+  }, [serverUrl]);
+
+  const serviceLabel =
+    formatServiceLabel(serviceName, serviceCity, serverUrl) ?? 'Автоопределение';
 
   const handleSaveServer = () => {
-    const url = serverInput.trim().replace(/\/$/, '');
-    setServerUrl(url);
-    void notify('Сохранено', url ? `Сервер: ${url}` : 'Используется автоопределение');
+    const trimmed = serverInput.trim();
+    if (!trimmed) {
+      setServerUrl('');
+      resetSocketUrlCache();
+      void notify('Сохранено', 'Используется автоопределение');
+      return;
+    }
+
+    const resolved = resolveManualServerInput(trimmed);
+    if (!resolved.ok) {
+      void notify('Проверьте адрес', resolved.error);
+      return;
+    }
+
+    setServerUrl(resolved.url);
+    resetSocketUrlCache();
+    setServerInput(resolved.url);
+    void notify('Сохранено', `Сервер: ${resolved.url}`);
   };
 
   const handleBetaToggle = async (next: boolean) => {
@@ -149,13 +185,28 @@ export default function ServerSettingsScreen() {
           />
         </Section>
 
+        <Section title="Служба такси">
+          <InfoRow label="Текущая" value={serviceLabel} />
+          <Divider />
+          <View style={styles.serverBlock}>
+            <Button
+              onPress={() => setPickerVisible(true)}
+              variant="outline"
+              icon="business-outline"
+              fullWidth
+            >
+              Сменить службу
+            </Button>
+          </View>
+        </Section>
+
         <Section title="Адрес сервера">
           <View style={styles.serverBlock}>
             <TextInput
               style={styles.input}
               value={serverInput}
               onChangeText={setServerInput}
-              placeholder="Автоопределение"
+              placeholder="Код (201002) или адрес сервера"
               placeholderTextColor={colors.textMuted}
               autoCapitalize="none"
               autoCorrect={false}
@@ -172,6 +223,15 @@ export default function ServerSettingsScreen() {
           </SectionHint>
         </Section>
       </ScrollView>
+
+      <ServicePickerModal
+        visible={pickerVisible}
+        onClose={() => setPickerVisible(false)}
+        onSelected={({ serverUrl: nextUrl, serviceName: nextName, serviceCity: nextCity }) => {
+          const label = formatServiceLabel(nextName, nextCity, nextUrl) ?? nextUrl;
+          void notify('Служба обновлена', label);
+        }}
+      />
     </Screen>
   );
 }
