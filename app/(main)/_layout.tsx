@@ -189,6 +189,13 @@ function MainStack() {
           headerTitle: 'Объявления',
         }}
       />
+      <Stack.Screen
+        name="referral/index"
+        options={{
+          headerShown: true,
+          headerTitle: 'Пригласить и заработать',
+        }}
+      />
     </Stack>
   );
 }

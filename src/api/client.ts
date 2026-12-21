@@ -210,6 +210,19 @@ export async function apiGet<T>(
   }
 }
 
+/** GET-запрос с текстовым ответом (например, SVG QR-табличка) */
+export async function apiGetText(
+  path: string,
+  options?: Options,
+): Promise<string> {
+  try {
+    return await api.get(buildUrl(path), options).text();
+  } catch (err) {
+    logNetworkError('GET', path, err);
+    throw err;
+  }
+}
+
 /** POST-запрос с типизированным ответом */
 export async function apiPost<T>(
   path: string,

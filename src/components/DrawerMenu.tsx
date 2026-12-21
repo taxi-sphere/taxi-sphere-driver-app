@@ -343,6 +343,11 @@ export function DrawerMenu({ visible, onClose }: DrawerMenuProps) {
             label="Деньги"
             onPress={() => navigate('/(main)/(tabs)/earnings')}
           />
+          <MenuItem
+            icon="gift-outline"
+            label="Пригласить и заработать"
+            onPress={() => navigate('/(main)/referral')}
+          />
           {/* История и чат (1.5.52). До них водитель не видел ни одной
             * своей прошлой поездки, а сообщения диспетчера доходили до
             * телефона и пропадали: экрана для них не существовало. */}

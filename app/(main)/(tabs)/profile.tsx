@@ -177,6 +177,19 @@ export default function ProfileScreen() {
           </FadeIn>
         )}
 
+        {/* Пригласить и заработать */}
+        <FadeIn delay={350}>
+          <ScalePress onPress={() => router.push('/(main)/referral' as never)}>
+            <View style={[styles.actionRow, { backgroundColor: colors.surface }]}>
+              <View style={styles.actionLeft}>
+                <Ionicons name="gift-outline" size={18} color={colors.textSecondary} />
+                <Text style={[styles.actionText, { color: colors.textSecondary }]}>Пригласить и заработать</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+            </View>
+          </ScalePress>
+        </FadeIn>
+
         {/* Настройки */}
         <FadeIn delay={400}>
           <ScalePress onPress={() => router.push('/(main)/settings')}>
