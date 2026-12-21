@@ -30,7 +30,8 @@ describe('discovery.api', () => {
   });
 
   it('getDiscoveryUrl строит URL по умолчанию и с query-параметрами', () => {
-    expect(getDiscoveryUrl()).toBe(DEFAULT_DISCOVERY_URL);
+    expect(DEFAULT_DISCOVERY_URL).toBe('https://owner.taxi-sphere.com/api/v1/discovery');
+    expect(getDiscoveryUrl()).toBe('https://owner.taxi-sphere.com/api/v1/discovery');
     expect(getDiscoveryUrl({ country: 'kz', city: 'Алматы', code: '301001' })).toBe(
       `${DEFAULT_DISCOVERY_URL}?country=KZ&city=${encodeURIComponent('Алматы')}&code=301001`,
     );
@@ -39,6 +40,24 @@ describe('discovery.api', () => {
     expect(getDiscoveryUrl({ country: 'ru' })).toBe(
       'https://discovery.example.com/api/v1/discovery?country=RU',
     );
+  });
+
+  it('fetchDiscoveryCatalog возвращает пустой каталог на ответ 200 без служб', async () => {
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        services: [],
+        availableCities: [],
+        availableCountries: [],
+      }),
+    } as Response);
+
+    const catalog = await fetchDiscoveryCatalog();
+    expect(catalog).toEqual({
+      services: [],
+      availableCities: [],
+      availableCountries: [],
+    });
   });
 
   it('fetchDiscoveryCatalog загружает и разбирает каталог служб', async () => {

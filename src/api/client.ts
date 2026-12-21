@@ -14,7 +14,7 @@ import Constants from 'expo-constants';
 import { getApiBase, API_TIMEOUT_MS, API_RETRY_COUNT } from '@/lib/constants';
 import { useAuthStore } from '@/stores/auth.store';
 import { driverLogger } from '@/services/logger.service';
-import { apiErrorForStatus } from '@/lib/utils';
+import { apiErrorForStatus, extractServerErrorMessage } from '@/lib/utils';
 import * as tokenService from '@/services/token.service';
 
 /* -------------------------------------------------------------------------- */
@@ -128,9 +128,9 @@ export const api: KyInstance = ky.create({
         let serverMessage: string | undefined;
         try {
           const data = (await response.clone().json()) as
-            | { error?: string; message?: string; code?: string; details?: unknown }
+            | { error?: unknown; message?: unknown; code?: string; details?: unknown }
             | null;
-          serverMessage = data?.error ?? data?.message;
+          serverMessage = extractServerErrorMessage(data);
           const enriched = error as HTTPError & { code?: string; details?: unknown };
           if (typeof data?.code === 'string') enriched.code = data.code;
           if (data?.details !== undefined) enriched.details = data.details;

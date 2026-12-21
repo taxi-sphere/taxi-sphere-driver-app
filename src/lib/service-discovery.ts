@@ -12,7 +12,7 @@
 
 import { z } from 'zod';
 
-export const DEFAULT_DISCOVERY_URL = 'https://panel.taxi-sphere.com/api/v1/discovery';
+export const DEFAULT_DISCOVERY_URL = 'https://owner.taxi-sphere.com/api/v1/discovery';
 export const DISCOVERY_TIMEOUT_MS = 8_000;
 export const DEFAULT_COUNTRY_CODE = 'RU';
 export const DEFAULT_SERVICES_DOMAIN = 'taxi-sphere.com';
@@ -20,6 +20,12 @@ export const DEFAULT_BRAND_COLOR = '#4f46e5';
 export const CITY_SEARCH_THRESHOLD = 5;
 export const OTHER_CITY_KEY = '__other__';
 export const OTHER_CITY_LABEL = 'Другой город';
+export const EMPTY_CATALOG_TITLE = 'Каталог пока пуст';
+export const EMPTY_CATALOG_MESSAGE =
+  'В каталоге пока нет опубликованных служб — введите код службы вручную';
+export const DISCOVERY_ERROR_TITLE = 'Не удалось загрузить каталог';
+export const DISCOVERY_ERROR_FALLBACK =
+  'Проверьте подключение к интернету и попробуйте ещё раз.';
 
 const MAX_URL_LENGTH = 500;
 const MAX_LABEL_LENGTH = 120;
@@ -77,6 +83,46 @@ export interface ParsedDriverConnect {
   serverUrl: string;
   serviceName: string | null;
   serviceCity: string | null;
+}
+
+export type ServicePickerStep =
+  | 'loading'
+  | 'empty'
+  | 'error'
+  | 'country'
+  | 'city'
+  | 'service'
+  | 'manual';
+
+export interface ResolveServicePickerStepInput {
+  manualMode: boolean;
+  loading: boolean;
+  errorMessage: string | null;
+  catalog: DiscoveryCatalog | null;
+  selectedCountry: string | null;
+  selectedCity: string | null;
+}
+
+/**
+ * Определить текущий экран модалки выбора службы.
+ * Пустой каталог (`services: []` после ответа 200) — спокойное состояние
+ * `'empty'`, а не ошибка `'error'`. Если повторная загрузка из пустого
+ * каталога упала с ошибкой сети, показываем `'error'`.
+ */
+export function resolveServicePickerStep(
+  input: ResolveServicePickerStepInput,
+): ServicePickerStep {
+  if (input.manualMode) return 'manual';
+  if (input.loading && !input.catalog) return 'loading';
+  if (input.errorMessage && (!input.catalog || input.catalog.services.length === 0)) {
+    return 'error';
+  }
+  if (!input.catalog) return 'loading';
+  if (input.catalog.services.length === 0) return 'empty';
+  if (input.selectedCountry && input.selectedCity) return 'service';
+  if (input.selectedCountry) return 'city';
+  if (input.catalog.availableCountries.length > 1) return 'country';
+  return 'city';
 }
 
 const rawServiceSchema = z.object({

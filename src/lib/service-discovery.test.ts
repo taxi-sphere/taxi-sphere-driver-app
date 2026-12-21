@@ -10,6 +10,8 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_BRAND_COLOR,
   DEFAULT_COUNTRY_CODE,
+  DEFAULT_DISCOVERY_URL,
+  EMPTY_CATALOG_MESSAGE,
   OTHER_CITY_KEY,
   filterCities,
   formatServiceLabel,
@@ -21,7 +23,159 @@ import {
   pluralizeRu,
   resolveInitialCountry,
   resolveManualServerInput,
+  resolveServicePickerStep,
 } from '@/lib/service-discovery';
+
+describe('DEFAULT_DISCOVERY_URL и пустой каталог', () => {
+  it('указывает на актуальный endpoint owner.taxi-sphere.com', () => {
+    expect(DEFAULT_DISCOVERY_URL).toBe('https://owner.taxi-sphere.com/api/v1/discovery');
+    expect(DEFAULT_DISCOVERY_URL).not.toContain('panel.taxi-sphere.com');
+  });
+
+  it('разбирает пустой каталог 200 без ошибки и переводит модалку в спокойное состояние empty', () => {
+    const emptyCatalog = parseDiscoveryResponse({
+      services: [],
+      availableCities: [],
+      availableCountries: [],
+    });
+
+    expect(emptyCatalog).toEqual({
+      services: [],
+      availableCities: [],
+      availableCountries: [],
+    });
+
+    expect(
+      resolveServicePickerStep({
+        manualMode: false,
+        loading: false,
+        errorMessage: null,
+        catalog: emptyCatalog,
+        selectedCountry: null,
+        selectedCity: null,
+      }),
+    ).toBe('empty');
+
+    expect(EMPTY_CATALOG_MESSAGE).toBe(
+      'В каталоге пока нет опубликованных служб — введите код службы вручную',
+    );
+    expect(EMPTY_CATALOG_MESSAGE).not.toMatch(/Не уда[лёя]/i);
+  });
+
+  it('корректно переключает шаги при загрузке, повторной попытке, сетевой ошибке и ручном вводе', () => {
+    const emptyCatalog = { services: [], availableCities: [], availableCountries: [] };
+    const singleCountryCatalog = parseDiscoveryResponse({
+      services: [
+        {
+          serviceId: 'srv-1',
+          name: 'Север',
+          city: 'Томск',
+          countryCode: 'RU',
+          apiBaseUrl: 'https://north.example.com',
+        },
+      ],
+    });
+    const multiCountryCatalog = parseDiscoveryResponse({
+      services: [
+        {
+          serviceId: 'srv-1',
+          name: 'Север',
+          city: 'Томск',
+          countryCode: 'RU',
+          apiBaseUrl: 'https://north.example.com',
+        },
+        {
+          serviceId: 'srv-2',
+          name: 'Степь',
+          city: 'Астана',
+          countryCode: 'KZ',
+          apiBaseUrl: 'https://steppe.example.com',
+        },
+      ],
+    });
+
+    expect(
+      resolveServicePickerStep({
+        manualMode: false,
+        loading: false,
+        errorMessage: null,
+        catalog: null,
+        selectedCountry: null,
+        selectedCity: null,
+      }),
+    ).toBe('loading');
+    expect(
+      resolveServicePickerStep({
+        manualMode: false,
+        loading: true,
+        errorMessage: null,
+        catalog: emptyCatalog,
+        selectedCountry: null,
+        selectedCity: null,
+      }),
+    ).toBe('empty');
+    expect(
+      resolveServicePickerStep({
+        manualMode: false,
+        loading: false,
+        errorMessage: 'Нет связи с каталогом служб.',
+        catalog: null,
+        selectedCountry: null,
+        selectedCity: null,
+      }),
+    ).toBe('error');
+    expect(
+      resolveServicePickerStep({
+        manualMode: false,
+        loading: false,
+        errorMessage: 'Нет связи с каталогом служб.',
+        catalog: emptyCatalog,
+        selectedCountry: null,
+        selectedCity: null,
+      }),
+    ).toBe('error');
+    expect(
+      resolveServicePickerStep({
+        manualMode: true,
+        loading: false,
+        errorMessage: 'Нет связи с каталогом служб.',
+        catalog: null,
+        selectedCountry: null,
+        selectedCity: null,
+      }),
+    ).toBe('manual');
+    expect(
+      resolveServicePickerStep({
+        manualMode: false,
+        loading: false,
+        errorMessage: null,
+        catalog: singleCountryCatalog,
+        selectedCountry: 'RU',
+        selectedCity: null,
+      }),
+    ).toBe('city');
+    expect(
+      resolveServicePickerStep({
+        manualMode: false,
+        loading: false,
+        errorMessage: null,
+        catalog: multiCountryCatalog,
+        selectedCountry: null,
+        selectedCity: null,
+      }),
+    ).toBe('country');
+    expect(
+      resolveServicePickerStep({
+        manualMode: false,
+        loading: false,
+        errorMessage: null,
+        catalog: multiCountryCatalog,
+        selectedCountry: 'RU',
+        selectedCity: 'Томск',
+      }),
+    ).toBe('service');
+  });
+});
 
 describe('parseDiscoveryResponse', () => {
   it('разбирает расширенный ответ с availableCountries и countryCode', () => {
@@ -343,7 +497,7 @@ describe('parseDriverConnectUrl', () => {
     const badUrls = [
       '',
       'not-a-url',
-      'https://panel.taxi-sphere.com/connect?server=https://a.example.com',
+      'https://owner.taxi-sphere.com/connect?server=https://a.example.com',
       'taxisphere-driver://orders?server=https://a.example.com',
       'taxisphere-driver://connect',
       'taxisphere-driver://connect?server=javascript:alert(1)',

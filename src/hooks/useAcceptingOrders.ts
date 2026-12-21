@@ -22,6 +22,7 @@ import { setAcceptingOrders } from '@/api/driver.api';
 import { useDriverProfile } from '@/hooks/useDriverProfile';
 import type { DriverProfile } from '@/types/driver';
 import { useNotify } from '@/components/ui';
+import { formatDriverStatusError, isNonRetryableHttpError } from '@/lib/utils';
 
 const PROFILE_KEY = ['driver', 'profile'];
 
@@ -53,10 +54,7 @@ export function useAcceptingOrders() {
       if (context?.previous) {
         queryClient.setQueryData(PROFILE_KEY, context.previous);
       }
-      void notify(
-        'Не удалось изменить',
-        error instanceof Error ? error.message : 'Ошибка соединения с сервером',
-      );
+      void notify('Не удалось изменить', formatDriverStatusError(error));
     },
 
     onSettled: () => {
@@ -66,7 +64,7 @@ export function useAcceptingOrders() {
       void queryClient.invalidateQueries({ queryKey: ['orders', 'available'] });
     },
 
-    retry: 2,
+    retry: (failureCount, error) => !isNonRetryableHttpError(error) && failureCount < 2,
     retryDelay: 1000,
   });
 

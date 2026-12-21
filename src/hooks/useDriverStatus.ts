@@ -14,6 +14,7 @@ import { useDriverStore } from '@/stores/driver.store';
 import { setStatus as apiSetStatus } from '@/api/driver.api';
 import type { DriverStatus } from '@/types/driver';
 import { useNotify } from '@/components/ui';
+import { formatDriverStatusError, isNonRetryableHttpError } from '@/lib/utils';
 
 export function useDriverStatus() {
   const notify = useNotify();
@@ -40,10 +41,9 @@ export function useDriverStatus() {
       if (context?.previousStatus) {
         setStatus(context.previousStatus);
       }
-      const msg = error instanceof Error ? error.message : 'Ошибка соединения с сервером';
-      void notify('Не удалось сменить статус', msg);
+      void notify('Не удалось сменить статус', formatDriverStatusError(error));
     },
-    retry: 2,
+    retry: (failureCount, error) => !isNonRetryableHttpError(error) && failureCount < 2,
     retryDelay: 1000,
   });
 

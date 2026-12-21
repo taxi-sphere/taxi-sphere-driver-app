@@ -540,3 +540,81 @@ export function apiErrorForStatus(status: number): string {
   }
   return 'Запрос не прошёл. Попробуйте ещё раз.';
 }
+
+function nonEmptyTrimmed(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed ? trimmed : undefined;
+}
+
+/**
+ * Безопасно извлечь человекочитаемое сообщение ошибки из JSON-ответа сервера.
+ * Поддерживает `{ error: string }`, `{ message: string }`,
+ * `{ error: { message: string } }` и `{ message: string[] }`.
+ */
+export function extractServerErrorMessage(data: unknown): string | undefined {
+  if (!data || typeof data !== 'object') return undefined;
+  const record = data as { error?: unknown; message?: unknown };
+
+  const directError = nonEmptyTrimmed(record.error);
+  if (directError) return directError;
+
+  if (record.error && typeof record.error === 'object') {
+    const nested = nonEmptyTrimmed((record.error as { message?: unknown }).message);
+    if (nested) return nested;
+  }
+
+  const directMessage = nonEmptyTrimmed(record.message);
+  if (directMessage) return directMessage;
+
+  if (Array.isArray(record.message)) {
+    const parts = record.message
+      .map((item) => nonEmptyTrimmed(item))
+      .filter((item): item is string => Boolean(item));
+    if (parts.length > 0) return parts.join('. ');
+  }
+
+  return undefined;
+}
+
+/**
+ * Отказ клиента (400/401/403/404/409/422 и др.), который бессмысленно
+ * автоматически повторять: ответ сервера уже получен и решение принято.
+ * Таймаут прокси (408) и ограничение частоты (429) в список не входят.
+ */
+export function isNonRetryableHttpError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const e = error as { name?: unknown; response?: { status?: unknown } };
+  const status = typeof e.response?.status === 'number' ? e.response.status : null;
+  if (e.name !== 'HTTPError' || status === null) return false;
+  return status >= 400 && status < 500 && status !== 408 && status !== 429;
+}
+
+/**
+ * Человеческий текст ошибки при смене статуса водителя (`POST /driver/status`).
+ * Сохраняет точное сообщение сервера на 400/422/403/409 (например, отсутствие
+ * автомобиля или ограничение баланса) и не подменяет его на «Ошибка сети».
+ */
+export function formatDriverStatusError(error: unknown): string {
+  if (!error || typeof error !== 'object') {
+    return 'Ошибка соединения с сервером';
+  }
+  const e = error as { name?: unknown; message?: unknown; response?: { status?: unknown } };
+  const message = nonEmptyTrimmed(e.message);
+  const status = typeof e.response?.status === 'number' ? e.response.status : null;
+
+  if (e.name === 'TimeoutError') {
+    return 'Сервер не ответил вовремя. Проверьте связь и попробуйте ещё раз.';
+  }
+  if (e.name === 'HTTPError' && status !== null) {
+    const fallback = apiErrorForStatus(status);
+    return message ? humanApiError(message, fallback) : fallback;
+  }
+  if (e.name === 'TypeError') {
+    return 'Нет связи с сервером. Проверьте подключение к интернету.';
+  }
+  if (error instanceof Error && message) {
+    return humanApiError(message, 'Ошибка соединения с сервером');
+  }
+  return 'Ошибка соединения с сервером';
+}

@@ -22,7 +22,10 @@ import {
   isPhoneComplete,
   splitAddressEntrance,
   apiErrorForStatus,
+  extractServerErrorMessage,
+  formatDriverStatusError,
   humanApiError,
+  isNonRetryableHttpError,
   shortenStreetType,
   stripSharedCityPrefix,
   usableChangelog,
@@ -432,5 +435,65 @@ describe('shortenStreetType — тип после названия (1.5.56)', ()
 
   it('название из цифры и слова не путается с домом', () => {
     expect(shortenStreetType('улица 8 Марта, 12')).toBe('ул. 8 Марта, 12');
+  });
+});
+
+describe('ошибки смены статуса водителя (go-online)', () => {
+  const httpErr = (status: number, message: string) =>
+    Object.assign(new Error(message), { name: 'HTTPError', response: { status } });
+
+  it('extractServerErrorMessage поддерживает строки, пустую ошибку, вложенный объект и массив', () => {
+    expect(extractServerErrorMessage({ error: 'Нельзя выйти на линию без автомобиля' })).toBe(
+      'Нельзя выйти на линию без автомобиля',
+    );
+    expect(extractServerErrorMessage({ message: 'Сначала добавьте автомобиль' })).toBe(
+      'Сначала добавьте автомобиль',
+    );
+    expect(extractServerErrorMessage({ error: '   ', message: 'Нужен автомобиль' })).toBe(
+      'Нужен автомобиль',
+    );
+    expect(
+      extractServerErrorMessage({ error: { message: 'Нельзя выйти на линию без автомобиля' } }),
+    ).toBe('Нельзя выйти на линию без автомобиля');
+    expect(extractServerErrorMessage({ message: ['Нет автомобиля', 'Укажите госномер'] })).toBe(
+      'Нет автомобиля. Укажите госномер',
+    );
+    expect(extractServerErrorMessage({ error: '' })).toBeUndefined();
+    expect(extractServerErrorMessage(null)).toBeUndefined();
+  });
+
+  it('isNonRetryableHttpError отключает повторы для 400/401/403/404/409/422, но оставляет 408/429/5xx', () => {
+    for (const status of [400, 401, 403, 404, 409, 422]) {
+      expect(isNonRetryableHttpError(httpErr(status, 'Отказ')), `status=${status}`).toBe(true);
+    }
+    for (const status of [408, 429, 500, 502, 503, 504]) {
+      expect(isNonRetryableHttpError(httpErr(status, 'Сбой')), `status=${status}`).toBe(false);
+    }
+    expect(isNonRetryableHttpError(new TypeError('Network request failed'))).toBe(false);
+  });
+
+  it('formatDriverStatusError сохраняет текст сервера на 400/422/403 и не подменяет на «Ошибка сети»', () => {
+    expect(
+      formatDriverStatusError(httpErr(400, 'Нельзя выйти на линию без автомобиля')),
+    ).toBe('Нельзя выйти на линию без автомобиля');
+    expect(
+      formatDriverStatusError(httpErr(422, 'Сначала привяжите автомобиль в профиле')),
+    ).toBe('Сначала привяжите автомобиль в профиле');
+    expect(
+      formatDriverStatusError(httpErr(403, 'Баланс ниже допустимого')),
+    ).toBe('Баланс ниже допустимого');
+    expect(formatDriverStatusError(httpErr(422, ''))).toBe(apiErrorForStatus(422));
+    expect(
+      formatDriverStatusError(
+        httpErr(400, 'Request failed with status code 400: POST https://srv/api/v1/driver/status'),
+      ),
+    ).toBe(apiErrorForStatus(400));
+    expect(formatDriverStatusError(new TypeError('Network request failed'))).toBe(
+      'Нет связи с сервером. Проверьте подключение к интернету.',
+    );
+    expect(
+      formatDriverStatusError(Object.assign(new Error('timeout'), { name: 'TimeoutError' })),
+    ).toBe('Сервер не ответил вовремя. Проверьте связь и попробуйте ещё раз.');
+    expect(formatDriverStatusError(null)).toBe('Ошибка соединения с сервером');
   });
 });

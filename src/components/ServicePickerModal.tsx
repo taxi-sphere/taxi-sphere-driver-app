@@ -28,6 +28,10 @@ import { resetSocketUrlCache } from '@/lib/constants';
 import { haptics } from '@/lib/haptics';
 import {
   CITY_SEARCH_THRESHOLD,
+  DISCOVERY_ERROR_FALLBACK,
+  DISCOVERY_ERROR_TITLE,
+  EMPTY_CATALOG_MESSAGE,
+  EMPTY_CATALOG_TITLE,
   filterCities,
   getCitiesForCountry,
   getCityDisplayLabel,
@@ -36,6 +40,7 @@ import {
   pluralizeRu,
   resolveInitialCountry,
   resolveManualServerInput,
+  resolveServicePickerStep,
   type DiscoveryCatalog,
   type DiscoveryCountryOption,
   type DiscoveryServiceItem,
@@ -65,8 +70,6 @@ export interface ServicePickerModalProps {
   onClose: () => void;
   onSelected?: (selection: SelectedServicePayload) => void;
 }
-
-type ViewStep = 'loading' | 'error' | 'country' | 'city' | 'service' | 'manual';
 
 export function ServicePickerModal({
   visible,
@@ -181,23 +184,14 @@ export function ServicePickerModal({
     return getServicesForSelection(catalog.services, selectedCountry, selectedCity);
   }, [catalog, selectedCountry, selectedCity]);
 
-  const isEmptyCatalog = Boolean(catalog && catalog.services.length === 0);
-
-  const step: ViewStep = manualMode
-    ? 'manual'
-    : loading && !catalog
-      ? 'loading'
-      : errorMessage && !catalog
-        ? 'error'
-        : isEmptyCatalog
-          ? 'error'
-          : selectedCountry && selectedCity
-            ? 'service'
-            : selectedCountry
-              ? 'city'
-              : hasMultipleCountries
-                ? 'country'
-                : 'city';
+  const step = resolveServicePickerStep({
+    manualMode,
+    loading,
+    errorMessage,
+    catalog,
+    selectedCountry,
+    selectedCity,
+  });
 
   const canGoBack =
     (step === 'manual' && Boolean(catalog && catalog.services.length > 0)) ||
@@ -275,7 +269,7 @@ export function ServicePickerModal({
     haptics.tap();
     setManualMode(false);
     setManualError(null);
-    if (!catalog) {
+    if (!catalog || errorMessage) {
       void loadCatalog();
     }
   };
@@ -300,8 +294,8 @@ export function ServicePickerModal({
           : getCityDisplayLabel(selectedCity)
         : null;
 
-  const renderManualForm = (compact = false) => (
-    <View style={[styles.manualBlock, compact && styles.manualBlockCompact]}>
+  const renderManualForm = () => (
+    <View style={styles.manualBlock}>
       <AppText variant="label" tone="secondary">
         Код службы или адрес сервера
       </AppText>
@@ -316,6 +310,7 @@ export function ServicePickerModal({
         placeholderTextColor={colors.textMuted}
         autoCapitalize="none"
         autoCorrect={false}
+        autoFocus={step === 'manual'}
         keyboardType="url"
         returnKeyType="go"
         onSubmitEditing={handleConnectManual}
@@ -327,7 +322,7 @@ export function ServicePickerModal({
         </AppText>
       ) : (
         <AppText variant="caption" tone="muted">
-          Для скрытых служб и частных доменов. Например, 201002 или taxi-city.ru.
+          Введите код службы (например, 201002) или адрес сервера (например, taxi-city.ru).
         </AppText>
       )}
       <Button onPress={handleConnectManual} size="md" fullWidth>
@@ -393,43 +388,82 @@ export function ServicePickerModal({
               </View>
             ) : null}
 
-            {step === 'error' ? (
+            {step === 'empty' ? (
               <ScrollView
-                contentContainerStyle={styles.errorScroll}
+                contentContainerStyle={styles.stateScroll}
                 keyboardShouldPersistTaps="handled"
               >
-                <Surface level={1} style={styles.errorCard}>
-                  <Ionicons
-                    name={isEmptyCatalog ? 'business-outline' : 'cloud-offline-outline'}
-                    size={iconTokens.xl}
-                    color={colors.textMuted}
-                  />
+                <Surface level={1} style={styles.stateCard}>
+                  <View style={styles.stateIconCircle}>
+                    <Ionicons
+                      name="business-outline"
+                      size={iconTokens.xl}
+                      color={colors.textSecondary}
+                    />
+                  </View>
                   <AppText variant="subheading" center>
-                    {isEmptyCatalog
-                      ? 'В каталоге пока нет служб'
-                      : 'Не удалось загрузить каталог'}
+                    {EMPTY_CATALOG_TITLE}
                   </AppText>
                   <AppText variant="body" tone="secondary" center>
-                    {isEmptyCatalog
-                      ? 'Подключитесь вручную по коду службы или адресу сервера.'
-                      : errorMessage ?? 'Проверьте интернет-соединение и попробуйте ещё раз.'}
+                    {EMPTY_CATALOG_MESSAGE}
+                  </AppText>
+                  <Button
+                    onPress={handleOpenManual}
+                    variant="primary"
+                    icon="key-outline"
+                    fullWidth
+                  >
+                    Ввести код службы
+                  </Button>
+                  <Button
+                    onPress={() => void loadCatalog()}
+                    variant="ghost"
+                    icon="refresh"
+                    loading={loading}
+                    fullWidth
+                  >
+                    Обновить каталог
+                  </Button>
+                </Surface>
+              </ScrollView>
+            ) : null}
+
+            {step === 'error' ? (
+              <ScrollView
+                contentContainerStyle={styles.stateScroll}
+                keyboardShouldPersistTaps="handled"
+              >
+                <Surface level={1} style={styles.stateCard}>
+                  <View style={styles.stateIconCircle}>
+                    <Ionicons
+                      name="cloud-offline-outline"
+                      size={iconTokens.xl}
+                      color={colors.textSecondary}
+                    />
+                  </View>
+                  <AppText variant="subheading" center>
+                    {DISCOVERY_ERROR_TITLE}
+                  </AppText>
+                  <AppText variant="body" tone="secondary" center>
+                    {errorMessage ?? DISCOVERY_ERROR_FALLBACK}
                   </AppText>
                   <Button
                     onPress={() => void loadCatalog()}
-                    variant="secondary"
+                    variant="primary"
                     icon="refresh"
                     loading={loading}
                     fullWidth
                   >
                     Повторить
                   </Button>
-                </Surface>
-
-                <Surface level={1} style={styles.manualCard}>
-                  <AppText variant="overline" tone="muted">
-                    Ручное подключение
-                  </AppText>
-                  {renderManualForm(true)}
+                  <Button
+                    onPress={handleOpenManual}
+                    variant="secondary"
+                    icon="key-outline"
+                    fullWidth
+                  >
+                    Ввести код службы вручную
+                  </Button>
                 </Surface>
               </ScrollView>
             ) : null}
@@ -440,7 +474,7 @@ export function ServicePickerModal({
                 keyboardShouldPersistTaps="handled"
               >
                 <Surface level={1} style={styles.manualCard}>
-                  {renderManualForm(false)}
+                  {renderManualForm()}
                 </Surface>
                 {!catalog || catalog.services.length === 0 ? (
                   <Button
@@ -644,7 +678,7 @@ export function ServicePickerModal({
             ) : null}
           </View>
 
-          {step !== 'manual' && step !== 'error' ? (
+          {step !== 'manual' && step !== 'error' && step !== 'empty' ? (
             <View style={styles.footer}>
               <Divider />
               <View style={styles.footerInner}>
@@ -766,13 +800,21 @@ const createStyles = (t: Theme) =>
     emptyList: {
       padding: spacing.xxl,
     },
-    errorScroll: {
+    stateScroll: {
       padding: spacing.lg,
       gap: spacing.lg,
     },
-    errorCard: {
+    stateCard: {
       alignItems: 'center',
       gap: spacing.md,
+    },
+    stateIconCircle: {
+      width: 64,
+      height: 64,
+      borderRadius: 32,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: t.colors.surfaceSunken,
     },
     manualScroll: {
       padding: spacing.lg,
@@ -783,9 +825,6 @@ const createStyles = (t: Theme) =>
     },
     manualBlock: {
       gap: spacing.md,
-    },
-    manualBlockCompact: {
-      gap: spacing.sm,
     },
     input: {
       height: 52,
