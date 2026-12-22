@@ -5,7 +5,7 @@
  *   Совпадают с socket-emitter.ts и socket-server.js на backend.
  * @dependencies: нет
  * @created: 2026-03-12 18:00:00
- * @updated: 2026-09-13 (1.5.59 — order:offer)
+ * @updated: 2026-12-22 (HQ-062A — order:offer_closed)
  */
 
 import type { BiddingOrder, CurrentOrder, OrderStatus } from './order';
@@ -54,6 +54,20 @@ export interface OrderOfferEvent {
   currency?: string;
   currencySymbol?: string;
   minorUnitDecimals?: number;
+}
+
+/**
+ * Событие order:offer_closed — сервер закрыл личное классическое предложение
+ * заказа (HQ-062A, сервис v1.135.0+).
+ *
+ * Например, клиент перевёл заказ в торги через `/boost`, чтобы устаревшая
+ * карточка фиксированного заказа мгновенно исчезла без звука отмены.
+ * Совпадает с `notifyDriverOrderOfferClosed` в src/lib/socket-emitter.ts сервера.
+ */
+export interface OrderOfferClosedEvent {
+  orderId: string;
+  reason: 'boosted_to_bidding' | 'superseded' | 'canceled' | 'expired';
+  serverTime: string;
 }
 
 /** Событие order:status — изменение статуса заказа */

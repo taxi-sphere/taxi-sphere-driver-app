@@ -8,7 +8,7 @@
  * @dependencies: socket.service, auth.store, offer.store, token.service,
  *                @tanstack/react-query, useCurrentOrder (ключ активных заказов)
  * @created: 2026-03-12 18:00:00
- * @updated: 2026-09-14 (1.5.65 — отмена и смена статуса обновляют активные заказы)
+ * @updated: 2026-12-22 (HQ-062A — тихое закрытие оффера по order:offer_closed)
  */
 
 import { useEffect, useRef } from 'react';
@@ -72,6 +72,30 @@ async function tryRefreshToken(): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+/**
+ * Подписка на `order:offer_closed` (HQ-062A, сервис v1.135.0+).
+ *
+ * Когда клиент переводит заказ в торги через `/boost` (или сервер снимает
+ * классическое предложение по другой причине), карточку оффера закрываем тихо —
+ * без звука и уведомления об отмене — и обновляем список свободных заказов.
+ * При `boosted_to_bidding` дополнительно инвалидируем ленту торгов, чтобы
+ * заказ сразу появился по новой цене.
+ */
+export function registerOrderOfferClosedListener(queryClient: {
+  invalidateQueries: (filters: { queryKey: readonly unknown[] }) => unknown;
+}): () => void {
+  return socketService.onOrderOfferClosed((data) => {
+    const orderId = typeof data?.orderId === 'string' ? data.orderId.trim() : '';
+    if (!orderId) return;
+
+    useOfferStore.getState().clear(orderId);
+    void queryClient.invalidateQueries({ queryKey: ['orders', 'available'] });
+    if (data.reason === 'boosted_to_bidding') {
+      void queryClient.invalidateQueries({ queryKey: biddingOrdersQueryKey });
+    }
+  });
 }
 
 export function SocketProvider({ children }: { children: React.ReactNode }) {
@@ -220,6 +244,8 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
         }
       })();
     });
+
+    const unsubOfferClosed = registerOrderOfferClosedListener(queryClient);
 
     /**
      * Ключ — активные заказы, а не `['orders','current']` (исправлено в
@@ -586,6 +612,7 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
       unsubConnectError();
       unsubConnected();
       unsubNew();
+      unsubOfferClosed();
       unsubStatus();
       unsubCanceled();
       unsubBalance();

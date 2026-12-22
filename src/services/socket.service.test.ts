@@ -357,3 +357,50 @@ describe('события торгов (bidding:*, HQ-025)', () => {
     expect(onNew).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('событие order:offer_closed (HQ-062A)', () => {
+  it('доставляет событие, не дублирует при переподключении и отписывается', () => {
+    const seen = vi.fn();
+    const unsubscribe = socketService.onOrderOfferClosed(seen);
+
+    socketService.connect('token-1');
+    const firstSocket = lastSocket();
+    const payload = {
+      orderId: 'o-boost-1',
+      reason: 'boosted_to_bidding' as const,
+      serverTime: '2026-12-22T12:00:00.000Z',
+    };
+    firstSocket.emitFromServer('order:offer_closed', payload);
+    expect(seen).toHaveBeenCalledTimes(1);
+    expect(seen).toHaveBeenCalledWith(payload);
+
+    // Переподключение: подписка переезжает на новый сокет без дублей
+    socketService.connect('token-2');
+    const secondSocket = lastSocket();
+    firstSocket.emitFromServer('order:offer_closed', {
+      orderId: 'ghost',
+      reason: 'expired' as const,
+      serverTime: '2026-12-22T12:00:05.000Z',
+    });
+    expect(seen).toHaveBeenCalledTimes(1);
+
+    secondSocket.emitFromServer('order:offer_closed', payload);
+    expect(seen).toHaveBeenCalledTimes(2);
+
+    // Отписка очищает подписку и не воскресает на следующем сокете
+    unsubscribe();
+    secondSocket.emitFromServer('order:offer_closed', payload);
+    socketService.connect('token-3');
+    lastSocket().emitFromServer('order:offer_closed', payload);
+    expect(seen).toHaveBeenCalledTimes(2);
+  });
+
+  it('если старый сервер не присылает order:offer_closed, соединение работает штатно', () => {
+    const seen = vi.fn();
+    socketService.onOrderOfferClosed(seen);
+
+    socketService.connect('token-legacy');
+    lastSocket().emitFromServer('order:new', { orderId: 'o-legacy' });
+    expect(seen).not.toHaveBeenCalled();
+  });
+});

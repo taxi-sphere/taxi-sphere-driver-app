@@ -5,7 +5,7 @@
  *   Управляет подключением, переподключением, подпиской на события.
  * @dependencies: socket.io-client, connection.store
  * @created: 2026-03-12 18:00:00
- * @updated: 2026-09-13 (1.5.59 — подписка на order:offer)
+ * @updated: 2026-12-22 (HQ-062A — подписка на order:offer_closed)
  */
 
 import { io, type Socket } from 'socket.io-client';
@@ -21,6 +21,7 @@ import type {
   BiddingOrderNewEvent,
   BiddingOrderPriceUpdatedEvent,
   OrderNewEvent,
+  OrderOfferClosedEvent,
   OrderOfferEvent,
   OrderStatusEvent,
   OrderCanceledEvent,
@@ -169,6 +170,16 @@ class SocketService {
    */
   onOrderOffer(callback: EventCallback<OrderOfferEvent>): () => void {
     return this.subscribe('order:offer', callback);
+  }
+
+  /**
+   * Классическое предложение заказа закрыто сервером (HQ-062A, сервис v1.135.0+).
+   *
+   * Например, клиент перевёл заказ в торги через `/boost`: устаревшую
+   * карточку оффера нужно тихо закрыть без звука отмены.
+   */
+  onOrderOfferClosed(callback: EventCallback<OrderOfferClosedEvent>): () => void {
+    return this.subscribe('order:offer_closed', callback);
   }
 
   /** Подписка на событие «изменение статуса заказа» */
