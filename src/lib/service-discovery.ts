@@ -457,7 +457,7 @@ export function getServicesForSelection(
 
 /**
  * Разбор ручного ввода:
- * - 4–10 цифр (например `201002`) → `https://201002.taxi-sphere.com`;
+ * - 4–10 цифр (например `123456`) → `https://123456.taxi-sphere.com`;
  * - домен без схемы (`taxi-city.ru`) → `https://taxi-city.ru`;
  * - полный URL: разрешён `https://` или локальный `http://` для отладки;
  * - опасные схемы (`javascript:`, `file:`, и др.) и мусор отклоняются.

@@ -15,10 +15,71 @@
  * @created: 2026-09-13 (1.5.61)
  */
 
-import { useCallback } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { useDriverStatus } from '@/hooks/useDriverStatus';
 import { useAcceptingOrders } from '@/hooks/useAcceptingOrders';
 import type { DriverStatus } from '@/types/driver';
+
+export type ShiftToggleOutcome =
+  | 'updated'
+  | 'noop'
+  | 'status_failed'
+  | 'accepting_failed';
+
+export interface ExecuteShiftToggleInput {
+  onOrder: boolean;
+  status: DriverStatus;
+  effectiveStatus: DriverStatus;
+  accepting: boolean;
+  setStatus: (next: Exclude<DriverStatus, 'on_order'>) => Promise<unknown>;
+  setAcceptingOrders: (next: boolean) => Promise<unknown>;
+}
+
+/**
+ * Выполнить переключение смены и флага `acceptingOrders` строго по порядку:
+ * сначала подтверждается `status` на сервере (`await setStatus`), и только
+ * после успеха меняется `acceptingOrders`. При ошибке `go-online` (например,
+ * не привязан автомобиль) `setAcceptingOrders(true)` не вызывается.
+ */
+export async function executeShiftToggle(
+  input: ExecuteShiftToggleInput,
+): Promise<ShiftToggleOutcome> {
+  // На заказе — только готовность взять встречный: `status` там значит
+  // «везёт клиента», и сервер его на заказе не примет.
+  if (input.onOrder) {
+    try {
+      await input.setAcceptingOrders(!input.accepting);
+      return 'updated';
+    } catch {
+      return 'accepting_failed';
+    }
+  }
+
+  // Вне заказа — сначала статус смены, затем отметка `acceptingOrders`.
+  const goingFree = input.effectiveStatus !== 'online';
+  const target: Exclude<DriverStatus, 'on_order'> = goingFree ? 'online' : 'busy';
+  let changed = false;
+
+  if (input.status !== target) {
+    try {
+      await input.setStatus(target);
+      changed = true;
+    } catch {
+      return 'status_failed';
+    }
+  }
+
+  if (input.accepting !== goingFree) {
+    try {
+      await input.setAcceptingOrders(goingFree);
+      changed = true;
+    } catch {
+      return 'accepting_failed';
+    }
+  }
+
+  return changed ? 'updated' : 'noop';
+}
 
 export interface ShiftToggle {
   /** Статус смены, как его хранит сервер. */
@@ -40,27 +101,45 @@ export interface ShiftToggle {
 }
 
 export function useShiftToggle(): ShiftToggle {
-  const { status, setStatusTo, isUpdating } = useDriverStatus();
-  const accepting = useAcceptingOrders();
+  const { status, setStatusToAsync, isUpdating } = useDriverStatus();
+  const {
+    accepting: isAccepting,
+    isPending: isAcceptingPending,
+    setAcceptingTo,
+  } = useAcceptingOrders();
+  const [isTransitioning, setIsTransitioning] = useState(false);
+  const inFlightRef = useRef(false);
 
   const onOrder = status === 'on_order';
   const effectiveStatus: DriverStatus =
-    !onOrder && status === 'online' && !accepting.accepting ? 'busy' : status;
+    !onOrder && status === 'online' && !isAccepting ? 'busy' : status;
+  const isBusy =
+    isTransitioning || (onOrder ? isAcceptingPending : isUpdating || isAcceptingPending);
 
-  const { toggle: toggleAccepting, accepting: isAccepting } = accepting;
   const toggle = useCallback(() => {
-    // На заказе — только готовность взять встречный: `status` там значит
-    // «везёт клиента», и сервер его на заказе не примет.
-    if (onOrder) {
-      toggleAccepting();
-      return;
-    }
-    // Вне заказа — статус смены И отметка вместе: решение одно, признака два.
-    const goingFree = effectiveStatus !== 'online';
-    if (isAccepting !== goingFree) toggleAccepting();
-    const target: DriverStatus = goingFree ? 'online' : 'busy';
-    if (status !== target) setStatusTo(target);
-  }, [onOrder, effectiveStatus, isAccepting, toggleAccepting, status, setStatusTo]);
+    if (inFlightRef.current || isBusy) return;
+    inFlightRef.current = true;
+    setIsTransitioning(true);
+    void executeShiftToggle({
+      onOrder,
+      status,
+      effectiveStatus,
+      accepting: isAccepting,
+      setStatus: setStatusToAsync,
+      setAcceptingOrders: setAcceptingTo,
+    }).finally(() => {
+      inFlightRef.current = false;
+      setIsTransitioning(false);
+    });
+  }, [
+    isBusy,
+    onOrder,
+    status,
+    effectiveStatus,
+    isAccepting,
+    setStatusToAsync,
+    setAcceptingTo,
+  ]);
 
   return {
     status,
@@ -68,6 +147,6 @@ export function useShiftToggle(): ShiftToggle {
     onOrder,
     accepting: isAccepting,
     toggle,
-    isBusy: onOrder ? accepting.isPending : isUpdating || accepting.isPending,
+    isBusy,
   };
 }

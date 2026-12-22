@@ -17,6 +17,7 @@
  * @created: 2026-09-02 (1.5.19)
  */
 
+import { useCallback } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { setAcceptingOrders } from '@/api/driver.api';
 import { useDriverProfile } from '@/hooks/useDriverProfile';
@@ -68,13 +69,24 @@ export function useAcceptingOrders() {
     retryDelay: 1000,
   });
 
+  const { isPending, mutate, mutateAsync } = mutation;
+
+  const setAcceptingTo = useCallback(
+    (next: boolean) => {
+      if (isPending) return Promise.resolve();
+      return mutateAsync(next);
+    },
+    [isPending, mutateAsync],
+  );
+
   return {
     /** Берёт ли водитель новые заказы прямо сейчас. */
     accepting,
-    isPending: mutation.isPending,
+    isPending,
+    setAcceptingTo,
     toggle: () => {
-      if (mutation.isPending) return;
-      mutation.mutate(!accepting);
+      if (isPending) return;
+      mutate(!accepting);
     },
   };
 }

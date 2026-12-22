@@ -186,10 +186,10 @@ describe('parseDiscoveryResponse', () => {
           name: 'Север Такси',
           city: 'Томск',
           countryCode: 'ru',
-          serviceCode: '201002',
+          serviceCode: '123456',
           logoUrl: 'https://cdn.example.com/logo.png',
           brandColor: '#123456',
-          apiBaseUrl: 'https://201002.taxi-sphere.com/',
+          apiBaseUrl: 'https://123456.taxi-sphere.com/',
         },
         {
           serviceId: 'srv-2',
@@ -215,10 +215,10 @@ describe('parseDiscoveryResponse', () => {
       name: 'Север Такси',
       city: 'Томск',
       countryCode: 'RU',
-      serviceCode: '201002',
+      serviceCode: '123456',
       logoUrl: 'https://cdn.example.com/logo.png',
       brandColor: '#123456',
-      apiBaseUrl: 'https://201002.taxi-sphere.com',
+      apiBaseUrl: 'https://123456.taxi-sphere.com',
     });
     expect(catalog.services[1].logoUrl).toBeNull();
     expect(catalog.services[1].brandColor).toBe(DEFAULT_BRAND_COLOR);
@@ -384,11 +384,11 @@ describe('выбор страны, городов и служб', () => {
 
 describe('resolveManualServerInput', () => {
   it('преобразует короткий код из 4–10 цифр в поддомен taxi-sphere.com', () => {
-    expect(resolveManualServerInput('201002')).toEqual({
+    expect(resolveManualServerInput('123456')).toEqual({
       ok: true,
-      url: 'https://201002.taxi-sphere.com',
+      url: 'https://123456.taxi-sphere.com',
       kind: 'code',
-      code: '201002',
+      code: '123456',
     });
     expect(resolveManualServerInput('  1234  ')).toEqual({
       ok: true,
@@ -469,9 +469,9 @@ describe('resolveManualServerInput', () => {
 describe('parseDriverConnectUrl', () => {
   it('разбирает валидные deep-link с обеими схемами', () => {
     const url =
-      'taxisphere-driver://connect?server=https%3A%2F%2F201002.taxi-sphere.com%2F&name=%D0%A1%D0%B5%D0%B2%D0%B5%D1%80&city=%D0%A2%D0%BE%D0%BC%D1%81%D0%BA';
+      'taxisphere-driver://connect?server=https%3A%2F%2F123456.taxi-sphere.com%2F&name=%D0%A1%D0%B5%D0%B2%D0%B5%D1%80&city=%D0%A2%D0%BE%D0%BC%D1%81%D0%BA';
     expect(parseDriverConnectUrl(url)).toEqual({
-      serverUrl: 'https://201002.taxi-sphere.com',
+      serverUrl: 'https://123456.taxi-sphere.com',
       serviceName: 'Север',
       serviceCity: 'Томск',
     });
@@ -504,7 +504,7 @@ describe('parseDriverConnectUrl', () => {
       'taxisphere-driver://connect?server=file:///etc/passwd',
       'taxisphere-driver://connect?server=http://public.example.com',
       'taxisphere-driver://connect?server=https://user:pass@public.example.com',
-      'taxisphere-driver://connect?server=201002',
+      'taxisphere-driver://connect?server=123456',
     ];
 
     for (const badUrl of badUrls) {
@@ -515,16 +515,16 @@ describe('parseDriverConnectUrl', () => {
 
 describe('вспомогательные функции отображения', () => {
   it('formatServiceLabel и hasConfiguredService работают предсказуемо', () => {
-    expect(formatServiceLabel('Север', 'Томск', 'https://201002.taxi-sphere.com')).toBe(
+    expect(formatServiceLabel('Север', 'Томск', 'https://123456.taxi-sphere.com')).toBe(
       'Север · Томск',
     );
-    expect(formatServiceLabel('Север', null, 'https://201002.taxi-sphere.com')).toBe('Север');
-    expect(formatServiceLabel(null, null, 'https://201002.taxi-sphere.com')).toBe(
-      '201002.taxi-sphere.com',
+    expect(formatServiceLabel('Север', null, 'https://123456.taxi-sphere.com')).toBe('Север');
+    expect(formatServiceLabel(null, null, 'https://123456.taxi-sphere.com')).toBe(
+      '123456.taxi-sphere.com',
     );
     expect(formatServiceLabel(null, null, '')).toBeNull();
     expect(hasConfiguredService('')).toBe(false);
-    expect(hasConfiguredService('https://201002.taxi-sphere.com')).toBe(true);
+    expect(hasConfiguredService('https://123456.taxi-sphere.com')).toBe(true);
   });
 
   it('pluralizeRu склоняет числительные', () => {

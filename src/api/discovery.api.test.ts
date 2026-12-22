@@ -70,7 +70,7 @@ describe('discovery.api', () => {
             name: 'Север',
             city: 'Томск',
             brandColor: '#4f46e5',
-            apiBaseUrl: 'https://201002.taxi-sphere.com',
+            apiBaseUrl: 'https://123456.taxi-sphere.com',
           },
         ],
         availableCities: ['Томск'],

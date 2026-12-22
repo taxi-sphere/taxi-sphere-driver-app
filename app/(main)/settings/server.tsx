@@ -206,7 +206,7 @@ export default function ServerSettingsScreen() {
               style={styles.input}
               value={serverInput}
               onChangeText={setServerInput}
-              placeholder="Код (201002) или адрес сервера"
+              placeholder="Код (123456) или адрес сервера"
               placeholderTextColor={colors.textMuted}
               autoCapitalize="none"
               autoCorrect={false}

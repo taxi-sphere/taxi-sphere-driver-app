@@ -13,7 +13,7 @@
  *     1. process.env.GOOGLE_MAPS_ANDROID_API_KEY — так его передают CI
  *        (GitHub Actions secret) и EAS (environment variable);
  *     2. файл .env.local — так он лежит на машине разработчика
- *        (.env.local в .gitignore, в отличие от .env, который в репозитории).
+ *        (.env и .env*.local исключены в .gitignore; в репозитории только .env.example).
  *
  *   .env.local разбирается здесь явно, а не через автозагрузку Expo CLI,
  *   потому что поведение отличается между инструментами: EAS CLI .env-файлы

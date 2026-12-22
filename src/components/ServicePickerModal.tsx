@@ -306,7 +306,7 @@ export function ServicePickerModal({
           setManualInput(value);
           if (manualError) setManualError(null);
         }}
-        placeholder="201002 или taxi-city.ru"
+        placeholder="123456 или taxi-city.ru"
         placeholderTextColor={colors.textMuted}
         autoCapitalize="none"
         autoCorrect={false}
@@ -322,7 +322,7 @@ export function ServicePickerModal({
         </AppText>
       ) : (
         <AppText variant="caption" tone="muted">
-          Введите код службы (например, 201002) или адрес сервера (например, taxi-city.ru).
+          Введите код службы (например, 123456) или адрес сервера (например, taxi-city.ru).
         </AppText>
       )}
       <Button onPress={handleConnectManual} size="md" fullWidth>

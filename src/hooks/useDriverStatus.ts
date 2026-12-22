@@ -62,6 +62,7 @@ export function useDriverStatus() {
     toggleOnline,
     toggleBusy,
     setStatusTo: mutation.mutate,
+    setStatusToAsync: mutation.mutateAsync,
     isUpdating: mutation.isPending,
   };
 }
